@@ -17,6 +17,7 @@ interface AnalyticsInsightsSectionProps {
   habits: HabitItem[];
   kpis: ChallengeKPIs;
   excusedDays: ExcusedDaysMap;
+  onOpenCertificate: () => void;
 }
 
 export const AnalyticsInsightsSection: React.FC<AnalyticsInsightsSectionProps> = ({
@@ -25,6 +26,7 @@ export const AnalyticsInsightsSection: React.FC<AnalyticsInsightsSectionProps> =
   habits,
   kpis,
   excusedDays,
+  onOpenCertificate,
 }) => {
   const [cardModalOpen, setCardModalOpen] = useState(false);
 
@@ -57,14 +59,25 @@ export const AnalyticsInsightsSection: React.FC<AnalyticsInsightsSectionProps> =
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setCardModalOpen(true)}
-          className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl bg-[#0F6B52] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#0C5742] transition-colors whitespace-nowrap shrink-0"
-        >
-          <Award className="w-4 h-4 shrink-0" />
-          <span>بطاقة الإنجاز للمشاركة</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onOpenCertificate}
+            className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl border border-[#D4AF37]/80 bg-gradient-to-l from-[#FDF6E1] to-[#F7E5AE] dark:from-[#261F0E] dark:to-[#1C160A] px-4 py-2.5 text-xs sm:text-sm font-bold text-[#8A6414] dark:text-[#F5DC8B] hover:opacity-95 transition-opacity whitespace-nowrap shrink-0"
+          >
+            <Award className="w-4 h-4 shrink-0" />
+            <span>شهادة إكمال التحدي (A4)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCardModalOpen(true)}
+            className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl bg-[#0F6B52] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#0C5742] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Award className="w-4 h-4 shrink-0" />
+            <span>بطاقة الإنجاز للمشاركة</span>
+          </button>
+        </div>
       </div>
 
       {analytics.totalActiveDays === 0 ? (

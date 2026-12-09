@@ -24,6 +24,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { CompletionCertificateModal } from './components/CompletionCertificateModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EveningAccountabilityModal } from './components/EveningAccountabilityModal';
 import { FilesView } from './components/FilesView';
@@ -164,6 +165,7 @@ function ChallengeAppContent() {
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [accountabilityOpen, setAccountabilityOpen] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
+  const [certificateOpen, setCertificateOpen] = useState(false);
   const [planSubTabRequest, setPlanSubTabRequest] = useState<PlanSubTab | undefined>(undefined);
   const [pinConfig, setPinConfig] = useState<PinLockConfig>(() => loadPinLockConfig());
   const [isAppLocked, setIsAppLocked] = useState<boolean>(() => loadPinLockConfig().enabled);
@@ -667,6 +669,7 @@ function ChallengeAppContent() {
               setPlanSubTabRequest('analytics');
               setActiveTab('plan');
             }}
+            onOpenCertificate={() => setCertificateOpen(true)}
             onNavigateTab={setActiveTab}
           />
         )}
@@ -718,6 +721,7 @@ function ChallengeAppContent() {
             onUpdateHabit={store.updateHabit}
             onDeleteOrArchiveHabit={store.deleteOrArchiveHabit}
             onSaveWeeklyReview={store.upsertWeeklyReview}
+            onOpenCertificate={() => setCertificateOpen(true)}
           />
         )}
       </main>
@@ -1379,6 +1383,17 @@ function ChallengeAppContent() {
         config={pinConfig}
         onClose={() => setPinModalMode(null)}
         onSaveConfig={handleUpdatePinConfig}
+      />
+
+      {/* Luxury Gold Completion Certificate Modal (Previewable anytime, unlocks name & print at Day 90) */}
+      <CompletionCertificateModal
+        open={certificateOpen}
+        profile={store.profile}
+        dailyLogs={store.dailyLogs}
+        habits={store.habits}
+        kpis={store.kpis}
+        dateStatus={dateStatus}
+        onClose={() => setCertificateOpen(false)}
       />
 
       <OfflineIndicator />

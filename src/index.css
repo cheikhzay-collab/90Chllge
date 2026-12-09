@@ -5,6 +5,7 @@
   --font-display: "Alexandria", system-ui, sans-serif;
   --font-sans: "Readex Pro", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --font-ceremonial: "Amiri", "Alexandria", serif;
 }
 
 @layer base {
@@ -28,6 +29,11 @@
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
     line-height: 1.4;
+    letter-spacing: 0;
+  }
+
+  .font-ceremonial {
+    font-family: var(--font-ceremonial);
     letter-spacing: 0;
   }
 
@@ -77,3 +83,45 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Dedicated A4 Landscape print isolation for the 90-Day Completion Certificate */
+@page {
+  size: A4 landscape;
+  margin: 0;
+}
+
+@media print {
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  #printable-certificate-stage,
+  #printable-certificate-stage * {
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #printable-certificate-stage {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 297mm !important;
+    height: 210mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: hidden !important;
+    z-index: 99999 !important;
+  }
+}
+

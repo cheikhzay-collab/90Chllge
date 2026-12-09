@@ -84,6 +84,7 @@ interface TodayViewProps {
   onOpenReminderSettings: () => void;
   onOpenSos: () => void;
   onOpenAnalytics: () => void;
+  onOpenCertificate: () => void;
   onNavigateTab: (tab: TabId) => void;
 }
 
@@ -113,6 +114,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onOpenReminderSettings,
   onOpenSos,
   onOpenAnalytics,
+  onOpenCertificate,
   onNavigateTab,
 }) => {
   const dayKey = `day_${selectedDay}`;
@@ -527,9 +529,14 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 )}
 
                 {dateStatus.phaseStatus === 'finished' && (
-                  <span className="text-xs font-semibold text-[#0F6B52] dark:text-[#2EB88A]">
-                    اكتملت مدة الـ 90 يوماً بنجاح
-                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenCertificate}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-l from-[#C89F2E] via-[#D4AF37] to-[#B0831F] px-3 py-1 text-xs font-bold text-[#071D15] hover:opacity-95 transition-opacity"
+                  >
+                    <Award className="w-3.5 h-3.5 shrink-0" />
+                    <span>اكتمل التحدي — اطبع شهادتك الفخرية</span>
+                  </button>
                 )}
               </div>
             </div>
@@ -979,6 +986,22 @@ export const TodayView: React.FC<TodayViewProps> = ({
             </div>
           )}
 
+          {isDayFullyCompleted && selectedDay === 90 && (
+            <div className="px-5 py-4 bg-gradient-to-l from-[#0A2B20] to-[#123E2F] border-t border-[#D4AF37]/40 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs sm:text-sm font-bold text-[#F6DF96]">
+                مبارك! أتممت اليوم 90 بنجاح — شهادتك الذهبية جاهزة للطباعة الآن
+              </span>
+              <button
+                type="button"
+                onClick={onOpenCertificate}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-l from-[#E2BE52] to-[#C39623] px-4 py-1.5 text-xs sm:text-sm font-bold text-[#071D15] hover:opacity-95 whitespace-nowrap"
+              >
+                <Award className="w-4 h-4 shrink-0" />
+                <span>افتح واطبع الشهادة</span>
+              </button>
+            </div>
+          )}
+
           {archivedHabits.length > 0 && (
             <div className="px-5 py-3.5 bg-[#FAFBF9] dark:bg-[#121916] border-t border-[#EEF1EC] dark:border-[#23302B] space-y-2">
               <p className="text-xs font-medium text-[#6C7A72] dark:text-[#8CA095]">
@@ -1118,14 +1141,24 @@ export const TodayView: React.FC<TodayViewProps> = ({
               مربوطة تلقائياً ببيانات التحدي اليومي والملفات والميزانية
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onOpenAnalytics}
-            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[#C3E3D6] dark:border-[#224A3C] bg-[#F5FBF8] dark:bg-[#13251F] px-3.5 text-xs font-semibold text-[#0F6B52] dark:text-[#6EE7B7] hover:opacity-90 whitespace-nowrap shrink-0"
-          >
-            <Award className="w-4 h-4 shrink-0" />
-            <span>التحليلات وبطاقة الإنجاز</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenCertificate}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[#D4AF37]/70 bg-gradient-to-l from-[#FDF6E1] to-[#F9ECC3] dark:from-[#261F0E] dark:to-[#1E190C] px-3.5 text-xs font-bold text-[#8A6414] dark:text-[#F5DC8B] hover:opacity-90 whitespace-nowrap shrink-0"
+            >
+              <Award className="w-4 h-4 shrink-0" />
+              <span>شهادة إكمال التحدي</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenAnalytics}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[#C3E3D6] dark:border-[#224A3C] bg-[#F5FBF8] dark:bg-[#13251F] px-3.5 text-xs font-semibold text-[#0F6B52] dark:text-[#6EE7B7] hover:opacity-90 whitespace-nowrap shrink-0"
+            >
+              <Award className="w-4 h-4 shrink-0" />
+              <span>التحليلات وبطاقة الإنجاز</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">

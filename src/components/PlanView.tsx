@@ -42,6 +42,7 @@ interface PlanViewProps {
     weekNumber: number,
     data: { biggestWin: string; mainObstacle: string; nextWeekAdjustment: string }
   ) => Promise<void>;
+  onOpenCertificate: () => void;
 }
 
 export const PlanView: React.FC<PlanViewProps> = ({
@@ -58,6 +59,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
   onUpdateHabit,
   onDeleteOrArchiveHabit,
   onSaveWeeklyReview,
+  onOpenCertificate,
 }) => {
   const [subTab, setSubTab] = useState<PlanSubTab>(preferredSubTab ?? 'analytics');
   const [expandedPillarId, setExpandedPillarId] = useState<string>(DIAGNOSTIC_PILLARS[0].id);
@@ -180,6 +182,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
           habits={habits}
           kpis={kpis}
           excusedDays={excusedDays}
+          onOpenCertificate={onOpenCertificate}
         />
       )}
 
