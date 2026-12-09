@@ -25,6 +25,12 @@ import {
   saveSnapshotToPhoneDb,
 } from '../lib/localDb';
 import {
+  ExcusedDaysMap,
+  ExcuseReasonKey,
+  getMonthForDay,
+  getMonthlyShieldUsage,
+} from '../lib/streakShield';
+import {
   addDaysToIso,
   Bill,
   BillStatus,
@@ -64,6 +70,19 @@ const VALID_PRAYER_KEYS: PrayerKey[] = [
   'eveningAdhkar',
 ];
 
+const EXCUSED_STORAGE_KEY = 'challenge_90_excused_days_v1';
+
+function loadExcusedDaysFromStorage(): ExcusedDaysMap {
+  try {
+    const raw = localStorage.getItem(EXCUSED_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as ExcusedDaysMap) : {};
+  } catch {
+    return {};
+  }
+}
+
 interface LocalSnapshot {
   profile: UserChallengeProfile;
   dailyLogs: Record<string, DailyLog>;
@@ -72,6 +91,7 @@ interface LocalSnapshot {
   files: PendingFile[];
   bills: Bill[];
   microEntries: MicroFinanceEntry[];
+  excusedDays?: ExcusedDaysMap;
 }
 
 function getDefaultLocalSnapshot(): LocalSnapshot {
@@ -207,6 +227,12 @@ export function useChallengeStore() {
   const [files, setFiles] = useState<PendingFile[]>(initialLocal.files);
   const [bills, setBills] = useState<Bill[]>(initialLocal.bills);
   const [microEntries, setMicroEntries] = useState<MicroFinanceEntry[]>(initialLocal.microEntries);
+  const [excusedDays, setExcusedDays] = useState<ExcusedDaysMap>(() => {
+    const fromStorage = loadExcusedDaysFromStorage();
+    return Object.keys(fromStorage).length > 0
+      ? fromStorage
+      : initialLocal.excusedDays ?? {};
+  });
   const [profileExistsInCloud, setProfileExistsInCloud] = useState(false);
   const [phoneDbInfo, setPhoneDbInfo] = useState<PhoneStorageInfo>({
     supported: typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined',
@@ -238,9 +264,12 @@ export function useChallengeStore() {
         setFiles(idbSnap.files);
         setBills(idbSnap.bills);
         setMicroEntries(idbSnap.microEntries);
+        if (idbSnap.excusedDays && Object.keys(idbSnap.excusedDays).length > 0) {
+          setExcusedDays(idbSnap.excusedDays);
+        }
       } else if (!idbSnap) {
         // First-time migration from localStorage / starter data into phone IndexedDB
-        await saveSnapshotToPhoneDb(initialLocal);
+        await saveSnapshotToPhoneDb({ ...initialLocal, excusedDays: loadExcusedDaysFromStorage() });
       }
       localDbHydratedRef.current = true;
     })();
@@ -274,6 +303,15 @@ export function useChallengeStore() {
     return unsubscribe;
   }, []);
 
+  // Persist excused days locally across both offline & cloud modes
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXCUSED_STORAGE_KEY, JSON.stringify(excusedDays));
+    } catch {
+      // ignore
+    }
+  }, [excusedDays]);
+
   // Persist atomically to on-phone IndexedDB (+ instant-boot localStorage mirror) when in local mode
   useEffect(() => {
     if (!authReady || user || !localDbHydratedRef.current) return;
@@ -285,6 +323,7 @@ export function useChallengeStore() {
       files,
       bills,
       microEntries,
+      excusedDays,
     };
     void saveSnapshotToPhoneDb(snapshot);
     try {
@@ -292,7 +331,18 @@ export function useChallengeStore() {
     } catch {
       // Ignore localStorage quota errors; IndexedDB holds full capacity
     }
-  }, [authReady, user, profile, dailyLogs, habitOverrides, weeklyReviews, files, bills, microEntries]);
+  }, [
+    authReady,
+    user,
+    profile,
+    dailyLogs,
+    habitOverrides,
+    weeklyReviews,
+    files,
+    bills,
+    microEntries,
+    excusedDays,
+  ]);
 
   const uid = user?.uid ?? null;
 
@@ -1346,32 +1396,41 @@ export function useChallengeStore() {
       totalChecksCompleted += dayChecks;
     }
 
-    // Streak calculations (a "committed day" has >= 50% of active habits completed)
+    // Streak calculations:
+    // A committed day has >= 50% active habits completed.
+    // A day protected by a Streak Shield bridges the streak without breaking it (and does not artificially inflate streak length by itself).
     const threshold = Math.max(1, Math.ceil(activeHabitCount * 0.5));
     let longestStreak = 0;
     let runningStreak = 0;
     let lastCommittedDay = 0;
 
     for (let d = 1; d <= 90; d++) {
-      const log = dailyLogs[`day_${d}`];
+      const key = `day_${d}`;
+      const log = dailyLogs[key];
       const done = log ? habits.filter((h) => isHabitCompletedInLog(h, log)).length : 0;
+      const isExcused = Boolean(excusedDays[key]);
       if (done >= threshold) {
         runningStreak++;
         lastCommittedDay = d;
         if (runningStreak > longestStreak) longestStreak = runningStreak;
+      } else if (isExcused) {
+        // Shield bridges streak seamlessly without resetting runningStreak
       } else {
         runningStreak = 0;
       }
     }
 
-    // Current streak ends at the latest committed day counting backwards
+    // Current streak ends at the latest committed day counting backwards, bridging excused days
     let currentStreak = 0;
     if (lastCommittedDay > 0) {
       for (let d = lastCommittedDay; d >= 1; d--) {
-        const log = dailyLogs[`day_${d}`];
+        const key = `day_${d}`;
+        const log = dailyLogs[key];
         const done = log ? habits.filter((h) => isHabitCompletedInLog(h, log)).length : 0;
         if (done >= threshold) {
           currentStreak++;
+        } else if (excusedDays[key]) {
+          continue;
         } else {
           break;
         }
@@ -1415,7 +1474,43 @@ export function useChallengeStore() {
       longestStreak,
       totalQuranHizbs,
     };
-  }, [dailyLogs, habits, files, bills, microEntries]);
+  }, [dailyLogs, habits, files, bills, microEntries, excusedDays]);
+
+  const activateStreakShield = useCallback(
+    (dayNumber: number, reasonKey: ExcuseReasonKey, note: string) => {
+      const safeDay = clampNum(Math.round(dayNumber), 1, 90);
+      const key = `day_${safeDay}`;
+      setExcusedDays((prev) => {
+        const alreadyExcused = Boolean(prev[key]);
+        const month = getMonthForDay(safeDay);
+        const usage = getMonthlyShieldUsage(prev, month);
+        if (!alreadyExcused && usage.remaining <= 0) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [key]: {
+            dayNumber: safeDay,
+            reasonKey,
+            note: sanitizeStr(note, 140),
+            createdAt: new Date().toISOString(),
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const removeStreakShield = useCallback((dayNumber: number) => {
+    const safeDay = clampNum(Math.round(dayNumber), 1, 90);
+    const key = `day_${safeDay}`;
+    setExcusedDays((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
 
   const exportPhoneDatabase = useCallback(() => {
     exportDatabaseToJsonFile({
@@ -1426,8 +1521,9 @@ export function useChallengeStore() {
       files,
       bills,
       microEntries,
+      excusedDays,
     });
-  }, [profile, dailyLogs, habitOverrides, weeklyReviews, files, bills, microEntries]);
+  }, [profile, dailyLogs, habitOverrides, weeklyReviews, files, bills, microEntries, excusedDays]);
 
   const importPhoneDatabase = useCallback(
     async (rawJson: string): Promise<{ ok: boolean; message: string }> => {
@@ -1448,6 +1544,7 @@ export function useChallengeStore() {
         setFiles(validated.files);
         setBills(validated.bills);
         setMicroEntries(validated.microEntries);
+        setExcusedDays(validated.excusedDays ?? {});
         await saveSnapshotToPhoneDb(validated);
         try {
           localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(validated));
@@ -1591,11 +1688,14 @@ export function useChallengeStore() {
     files,
     bills,
     microEntries,
+    excusedDays,
     kpis,
     updateStartDate,
     upsertDailyLog,
     toggleHabitForDay,
     togglePrayerForDay,
+    activateStreakShield,
+    removeStreakShield,
     upsertWeeklyReview,
     addHabit,
     updateHabit,

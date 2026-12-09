@@ -16,6 +16,7 @@ import {
   UserChallengeProfile,
   WeeklyReview,
 } from '../types/challenge';
+import { ExcusedDaysMap, ExcuseReasonKey } from './streakShield';
 
 export const PHONE_DB_NAME = 'challenge_90_phone_db';
 export const PHONE_DB_VERSION = 1;
@@ -48,6 +49,7 @@ export interface LocalDatabaseSnapshot {
   files: PendingFile[];
   bills: Bill[];
   microEntries: MicroFinanceEntry[];
+  excusedDays?: ExcusedDaysMap;
 }
 
 export interface PhoneStorageInfo {
@@ -157,6 +159,7 @@ export async function loadSnapshotFromPhoneDb(): Promise<LocalDatabaseSnapshot |
 
     const [
       profileRow,
+      excusedRow,
       logsList,
       habitsList,
       reviewsList,
@@ -167,6 +170,10 @@ export async function loadSnapshotFromPhoneDb(): Promise<LocalDatabaseSnapshot |
       readOneFromStore<{ key: string; value: UserChallengeProfile }>(
         tx.objectStore(STORES.META),
         'profile'
+      ),
+      readOneFromStore<{ key: string; value: ExcusedDaysMap }>(
+        tx.objectStore(STORES.META),
+        'excusedDays'
       ),
       readAllFromStore<DailyLog>(tx.objectStore(STORES.DAILY_LOGS)),
       readAllFromStore<HabitItem>(tx.objectStore(STORES.HABITS)),
@@ -209,6 +216,7 @@ export async function loadSnapshotFromPhoneDb(): Promise<LocalDatabaseSnapshot |
       files: filesList,
       bills: billsList,
       microEntries: microList,
+      excusedDays: excusedRow?.value && typeof excusedRow.value === 'object' ? excusedRow.value : {},
     };
   } catch {
     return null;
@@ -238,6 +246,7 @@ export async function saveSnapshotToPhoneDb(
 
       const metaStore = tx.objectStore(STORES.META);
       metaStore.put({ key: 'profile', value: snapshot.profile });
+      metaStore.put({ key: 'excusedDays', value: snapshot.excusedDays ?? {} });
       metaStore.put({ key: 'updatedAt', value: new Date().toISOString() });
 
       const logsStore = tx.objectStore(STORES.DAILY_LOGS);
@@ -518,6 +527,24 @@ export function parseAndValidateBackupJson(
           .filter((m) => m.title.length > 0)
       : [];
 
+    const excusedDays: ExcusedDaysMap = {};
+    const validReasons: ExcuseReasonKey[] = ['illness', 'travel', 'family', 'emergency'];
+    if (root.excusedDays && typeof root.excusedDays === 'object') {
+      for (const [, rec] of Object.entries(root.excusedDays)) {
+        if (!rec || typeof rec !== 'object') continue;
+        const dayNum = clampNum(Math.round(Number(rec.dayNumber) || 1), 1, 90);
+        const reasonKey: ExcuseReasonKey = validReasons.includes(rec.reasonKey as ExcuseReasonKey)
+          ? (rec.reasonKey as ExcuseReasonKey)
+          : 'emergency';
+        excusedDays[`day_${dayNum}`] = {
+          dayNumber: dayNum,
+          reasonKey,
+          note: sanitizeStr(String(rec.note ?? ''), 140),
+          createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : new Date().toISOString(),
+        };
+      }
+    }
+
     return {
       profile,
       dailyLogs,
@@ -526,6 +553,7 @@ export function parseAndValidateBackupJson(
       files,
       bills,
       microEntries,
+      excusedDays,
     };
   } catch {
     return null;

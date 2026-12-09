@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Award,
   Calendar,
   Check,
   CheckCircle2,
@@ -13,12 +14,22 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Shield,
   ShieldAlert,
+  Sparkles,
   Timer,
 } from 'lucide-react';
 import { ROADMAP_PHASES } from '../data/challengeBlueprint';
 import { createEmptyDayLog, isHabitCompletedInLog } from '../hooks/useChallengeStore';
 import { evaluateCommitmentMonitor } from '../lib/commitmentMonitor';
+import {
+  buildSmartRecoveryPlan,
+  ExcusedDaysMap,
+  ExcuseReasonKey,
+  getExcuseReasonLabel,
+  getMonthForDay,
+  getMonthlyShieldUsage,
+} from '../lib/streakShield';
 import {
   addDaysToIso,
   ChallengeDateStatus,
@@ -37,12 +48,14 @@ import { CommitmentMonitorCard } from './CommitmentMonitorCard';
 import { HabitEditorModal } from './HabitEditorModal';
 import { HabitIconBadge } from './HabitIcon';
 import { SpiritualTrackerCard } from './SpiritualTrackerCard';
+import { StreakShieldModal } from './StreakShieldModal';
 
 interface TodayViewProps {
   profile: UserChallengeProfile;
   dailyLogs: Record<string, DailyLog>;
   habits: HabitItem[];
   archivedHabits: HabitItem[];
+  excusedDays: ExcusedDaysMap;
   kpis: ChallengeKPIs;
   selectedDay: number;
   dateStatus: ChallengeDateStatus;
@@ -54,6 +67,8 @@ interface TodayViewProps {
   ) => Promise<void>;
   onToggleHabitForDay: (dayNumber: number, habit: HabitItem) => Promise<void>;
   onTogglePrayerForDay: (dayNumber: number, prayer: PrayerKey) => Promise<void>;
+  onActivateStreakShield: (dayNumber: number, reasonKey: ExcuseReasonKey, note: string) => void;
+  onRemoveStreakShield: (dayNumber: number) => void;
   onAddHabit: (title: string, application: string, icon?: string) => Promise<void>;
   onUpdateHabit: (
     habit: HabitItem,
@@ -68,6 +83,7 @@ interface TodayViewProps {
   onOpenAccountability: () => void;
   onOpenReminderSettings: () => void;
   onOpenSos: () => void;
+  onOpenAnalytics: () => void;
   onNavigateTab: (tab: TabId) => void;
 }
 
@@ -76,6 +92,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   dailyLogs,
   habits,
   archivedHabits,
+  excusedDays,
   kpis,
   selectedDay,
   dateStatus,
@@ -84,6 +101,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onUpsertDailyLog,
   onToggleHabitForDay,
   onTogglePrayerForDay,
+  onActivateStreakShield,
+  onRemoveStreakShield,
   onAddHabit,
   onUpdateHabit,
   onDeleteOrArchiveHabit,
@@ -93,6 +112,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onOpenAccountability,
   onOpenReminderSettings,
   onOpenSos,
+  onOpenAnalytics,
   onNavigateTab,
 }) => {
   const dayKey = `day_${selectedDay}`;
@@ -107,6 +127,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
     selectedDay <= 30 ? 1 : selectedDay <= 60 ? 2 : 3
   );
   const [habitModalOpen, setHabitModalOpen] = useState(false);
+  const [shieldModalOpen, setShieldModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<HabitItem | null>(null);
   const [expandedHabits, setExpandedHabits] = useState<Record<string, boolean>>({});
   const [pendingAdvanceToDay, setPendingAdvanceToDay] = useState<number | null>(null);
@@ -256,6 +277,23 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const totalHabitsCount = Math.max(1, habits.length);
   const todayPercent = Math.round((todayHabitsDone / totalHabitsCount) * 100);
   const isDayFullyCompleted = habits.length > 0 && todayHabitsDone === habits.length;
+  const currentExcuse = excusedDays[dayKey] ?? null;
+  const monthShieldUsage = useMemo(
+    () => getMonthlyShieldUsage(excusedDays, getMonthForDay(selectedDay)),
+    [excusedDays, selectedDay]
+  );
+  const recoveryPlan = useMemo(
+    () =>
+      buildSmartRecoveryPlan({
+        selectedDay,
+        dailyLogs,
+        excusedDays,
+        habits,
+        isHabitCompleted: isHabitCompletedInLog,
+        currentLog,
+      }),
+    [selectedDay, dailyLogs, excusedDays, habits, currentLog]
+  );
   const ringRadius = 42;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference - (todayPercent / 100) * ringCircumference;
@@ -539,6 +577,19 @@ export const TodayView: React.FC<TodayViewProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setShieldModalOpen(true)}
+                title="درع السلسلة لأيام المرض أو السفر"
+                className={`min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-2xl border px-3.5 py-3 text-sm font-semibold hover:opacity-90 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 ${
+                  currentExcuse
+                    ? 'border-[#D97706] dark:border-[#F59E0B] bg-[#FDF5E4] dark:bg-[#2A2110] text-[#92400E] dark:text-[#FBBF24]'
+                    : 'border-[#E4E7E2] dark:border-[#25312C] bg-[#F6F7F5] dark:bg-[#0E1412] text-[#4E5D55] dark:text-[#9EB0A6]'
+                }`}
+              >
+                <Shield className="w-4 h-4 shrink-0" />
+                <span>{currentExcuse ? 'درع مفعّل' : 'درع'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={onOpenSos}
                 className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#E6C9A2] dark:border-[#4A3820] bg-[#FDF8F0] dark:bg-[#241B10] px-3.5 py-3 text-sm font-semibold text-[#B45309] dark:text-[#FBBF24] hover:opacity-90 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
               >
@@ -549,6 +600,34 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Active Streak Shield Banner */}
+      {currentExcuse && (
+        <section className="rounded-3xl bg-[#FDF8EE] dark:bg-[#221A0D] border border-[#EAD5A6] dark:border-[#4C3A18] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-[#FDE68A]/70 dark:bg-[#4A3714] text-[#92400E] dark:text-[#FCD34D] flex items-center justify-center shrink-0">
+              <Shield className="w-5 h-5" />
+            </div>
+            <div className="space-y-0.5 min-w-0">
+              <p className="text-sm font-bold text-[#92400E] dark:text-[#FCD34D]">
+                اليوم {selectedDay} محمي بدرع السلسلة · {getExcuseReasonLabel(currentExcuse.reasonKey)}
+              </p>
+              <p className="text-xs text-[#785A26] dark:text-[#D6B97D] leading-relaxed">
+                {currentExcuse.note
+                  ? currentExcuse.note
+                  : 'سلسلتك محفوظة دون انقطاع. ركّز على راحتك واستعد للعودة بقوة غداً.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShieldModalOpen(true)}
+            className="min-h-[40px] px-3.5 rounded-xl border border-[#D97706]/40 text-xs font-semibold text-[#92400E] dark:text-[#FCD34D] hover:bg-white/50 dark:hover:bg-black/20 whitespace-nowrap"
+          >
+            إدارة الدرع
+          </button>
+        </section>
+      )}
 
       {/* Live Digital Commitment Monitor */}
       <CommitmentMonitorCard
@@ -562,6 +641,49 @@ export const TodayView: React.FC<TodayViewProps> = ({
         onOpenAccountability={onOpenAccountability}
         onOpenReminderSettings={onOpenReminderSettings}
       />
+
+      {/* Smart Recovery Micro-Plan Card (appears when bouncing back after a missed or excused day) */}
+      {recoveryPlan.needed && (
+        <section className="rounded-3xl bg-white dark:bg-[#161E1B] border border-[#C3E3D6] dark:border-[#224A3C] p-5 space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-[#E6F3EE] dark:bg-[#163228] text-[#0F6B52] dark:text-[#34D399] flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-sm sm:text-base font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
+                {recoveryPlan.headline}
+              </h2>
+              <p className="text-xs sm:text-sm text-[#4E5D55] dark:text-[#9EB0A6] leading-relaxed">
+                {recoveryPlan.subtitle}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {recoveryPlan.anchorHabits.map((h) => {
+              const done = isHabitCompletedInLog(h, currentLog);
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  onClick={() => void handleToggleHabit(h)}
+                  className={`min-h-[52px] px-3.5 py-2.5 rounded-2xl border text-right flex items-center gap-2.5 transition-colors ${
+                    done
+                      ? 'bg-[#E6F3EE] dark:bg-[#153127] border-[#0F6B52] dark:border-[#2EB88A] text-[#0F6B52] dark:text-[#6EE7B7]'
+                      : 'bg-[#F6F7F5] dark:bg-[#0E1412] border-[#E4E7E2] dark:border-[#25312C] text-[#16201B] dark:text-[#EDF2EE] hover:border-[#0F6B52]'
+                  }`}
+                >
+                  <HabitIconBadge habit={h} checked={done} size="sm" />
+                  <span className={`text-xs font-semibold flex-1 truncate ${done ? 'line-through' : ''}`}>
+                    {h.title}
+                  </span>
+                  {done && <Check className="w-4 h-4 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Horizontal 90-Day Scroller */}
       <section className="space-y-3">
@@ -617,6 +739,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
             {monthDays.map((dayNum) => {
               const dayIso = addDaysToIso(profile.startDate, dayNum - 1);
               const log = dailyLogs[`day_${dayNum}`];
+              const isExcusedCard = Boolean(excusedDays[`day_${dayNum}`]);
               const doneCount = log
                 ? habits.filter((h) => isHabitCompletedInLog(h, log)).length
                 : 0;
@@ -630,15 +753,17 @@ export const TodayView: React.FC<TodayViewProps> = ({
                   ref={isSelected ? selectedDayBtnRef : undefined}
                   type="button"
                   onClick={() => onSelectDay(dayNum)}
-                  title={`اليوم ${dayNum} · ${formatArabicFullDate(dayIso)}`}
+                  title={`اليوم ${dayNum} · ${formatArabicFullDate(dayIso)}${isExcusedCard ? ' · درع السلسلة' : ''}`}
                   className={`relative min-h-[60px] min-w-[54px] px-2.5 py-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors shrink-0 ${
                     isSelected
                       ? 'bg-[#0F6B52] text-white'
-                      : isComplete
-                        ? 'bg-[#E6F3EE] dark:bg-[#163128] text-[#0F6B52] dark:text-[#6EE7B7] border border-[#C3E3D6] dark:border-[#224A3C]'
-                        : isTodayCard
-                          ? 'bg-white dark:bg-[#161E1B] text-[#0F6B52] dark:text-[#2EB88A] border-2 border-[#0F6B52] dark:border-[#2EB88A]'
-                          : 'bg-white dark:bg-[#161E1B] text-[#16201B] dark:text-[#EDF2EE] border border-[#E4E7E2] dark:border-[#25312C] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]'
+                      : isExcusedCard
+                        ? 'bg-[#FDF5E4] dark:bg-[#2E2311] text-[#92400E] dark:text-[#FCD34D] border border-[#E9C97E] dark:border-[#5C461B]'
+                        : isComplete
+                          ? 'bg-[#E6F3EE] dark:bg-[#163128] text-[#0F6B52] dark:text-[#6EE7B7] border border-[#C3E3D6] dark:border-[#224A3C]'
+                          : isTodayCard
+                            ? 'bg-white dark:bg-[#161E1B] text-[#0F6B52] dark:text-[#2EB88A] border-2 border-[#0F6B52] dark:border-[#2EB88A]'
+                            : 'bg-white dark:bg-[#161E1B] text-[#16201B] dark:text-[#EDF2EE] border border-[#E4E7E2] dark:border-[#25312C] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]'
                   }`}
                 >
                   {isTodayCard && (
@@ -975,6 +1100,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
         dailyLogs={dailyLogs}
         habits={habits}
         kpis={kpis}
+        excusedDays={excusedDays}
         selectedDay={selectedDay}
         startDate={profile.startDate}
         calendarDay={dateStatus.phaseStatus === 'active' ? dateStatus.calendarDay : null}
@@ -983,13 +1109,23 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
       {/* Live 12 KPIs Board */}
       <section className="space-y-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-lg font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
-            لوحة مؤشرات الأداء الحية
-          </h2>
-          <p className="text-xs text-[#6C7A72] dark:text-[#8CA095]">
-            مربوطة تلقائياً ببيانات التحدي اليومي والملفات والميزانية
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
+              لوحة مؤشرات الأداء الحية
+            </h2>
+            <p className="text-xs text-[#6C7A72] dark:text-[#8CA095]">
+              مربوطة تلقائياً ببيانات التحدي اليومي والملفات والميزانية
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenAnalytics}
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[#C3E3D6] dark:border-[#224A3C] bg-[#F5FBF8] dark:bg-[#13251F] px-3.5 text-xs font-semibold text-[#0F6B52] dark:text-[#6EE7B7] hover:opacity-90 whitespace-nowrap shrink-0"
+          >
+            <Award className="w-4 h-4 shrink-0" />
+            <span>التحليلات وبطاقة الإنجاز</span>
+          </button>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -1026,6 +1162,18 @@ export const TodayView: React.FC<TodayViewProps> = ({
         onClose={() => setHabitModalOpen(false)}
         onSave={handleSaveHabitModal}
         onDeleteOrArchive={onDeleteOrArchiveHabit}
+      />
+
+      <StreakShieldModal
+        open={shieldModalOpen}
+        dayNumber={selectedDay}
+        dateLabel={selectedDateFull}
+        existingRecord={currentExcuse}
+        remainingInMonth={monthShieldUsage.remaining}
+        maxInMonth={monthShieldUsage.max}
+        onClose={() => setShieldModalOpen(false)}
+        onActivate={onActivateStreakShield}
+        onRemove={onRemoveStreakShield}
       />
     </div>
   );

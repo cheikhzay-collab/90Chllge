@@ -1,6 +1,7 @@
 import React from 'react';
 import { Flame } from 'lucide-react';
 import { isHabitCompletedInLog } from '../hooks/useChallengeStore';
+import { ExcusedDaysMap, getExcuseReasonLabel } from '../lib/streakShield';
 import {
   addDaysToIso,
   ChallengeKPIs,
@@ -13,6 +14,7 @@ interface CommitmentHeatmapProps {
   dailyLogs: Record<string, DailyLog>;
   habits: HabitItem[];
   kpis: ChallengeKPIs;
+  excusedDays: ExcusedDaysMap;
   selectedDay: number;
   startDate: string;
   calendarDay: number | null;
@@ -29,6 +31,7 @@ export const CommitmentHeatmap: React.FC<CommitmentHeatmapProps> = ({
   dailyLogs,
   habits,
   kpis,
+  excusedDays,
   selectedDay,
   startDate,
   calendarDay,
@@ -36,12 +39,20 @@ export const CommitmentHeatmap: React.FC<CommitmentHeatmapProps> = ({
 }) => {
   const totalHabits = Math.max(1, habits.length);
 
-  const getCellClasses = (ratio: number, isSelected: boolean, isToday: boolean): string => {
+  const getCellClasses = (
+    ratio: number,
+    isExcused: boolean,
+    isSelected: boolean,
+    isToday: boolean
+  ): string => {
     const ring = isSelected
       ? 'ring-2 ring-[#16201B] dark:ring-[#EDF2EE] ring-offset-1 ring-offset-white dark:ring-offset-[#161E1B]'
       : isToday
         ? 'ring-2 ring-[#0F6B52] dark:ring-[#2EB88A] ring-offset-1 ring-offset-white dark:ring-offset-[#161E1B]'
         : '';
+    if (isExcused && ratio < 0.5) {
+      return `bg-[#FDE68A] dark:bg-[#523A12] text-[#92400E] dark:text-[#FCD34D] ${ring}`;
+    }
     if (ratio <= 0) {
       return `bg-[#EEF1EC] dark:bg-[#222E29] text-[#6C7A72] dark:text-[#8CA095] ${ring}`;
     }
@@ -92,8 +103,10 @@ export const CommitmentHeatmap: React.FC<CommitmentHeatmapProps> = ({
             <div className="grid grid-cols-10 gap-1.5">
               {Array.from({ length: 30 }, (_, idx) => {
                 const dayNum = m.start + idx;
+                const key = `day_${dayNum}`;
                 const dayIso = addDaysToIso(startDate, dayNum - 1);
-                const log = dailyLogs[`day_${dayNum}`];
+                const log = dailyLogs[key];
+                const excuse = excusedDays[key];
                 const done = log ? habits.filter((h) => isHabitCompletedInLog(h, log)).length : 0;
                 const ratio = done / totalHabits;
                 const pct = Math.round(ratio * 100);
@@ -105,10 +118,11 @@ export const CommitmentHeatmap: React.FC<CommitmentHeatmapProps> = ({
                     key={dayNum}
                     type="button"
                     onClick={() => onSelectDay(dayNum)}
-                    title={`اليوم ${dayNum} (${formatArabicShortDate(dayIso)})${isToday ? ' · اليوم' : ''} — التزام ${pct}%`}
+                    title={`اليوم ${dayNum} (${formatArabicShortDate(dayIso)})${isToday ? ' · اليوم' : ''}${excuse ? ` · درع السلسلة (${getExcuseReasonLabel(excuse.reasonKey)})` : ''} — التزام ${pct}%`}
                     aria-label={`اليوم ${dayNum} بتاريخ ${dayIso}، نسبة الالتزام ${pct}%`}
                     className={`aspect-square min-h-[28px] rounded-lg flex items-center justify-center text-[11px] font-mono tabular-nums font-semibold transition-transform active:scale-95 ${getCellClasses(
                       ratio,
+                      Boolean(excuse),
                       isSelected,
                       isToday
                     )}`}
@@ -124,10 +138,11 @@ export const CommitmentHeatmap: React.FC<CommitmentHeatmapProps> = ({
 
       {/* Text & Swatch Legend */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#EEF1EC] dark:border-[#23302B] text-xs text-[#6C7A72] dark:text-[#8CA095]">
-        <span>المعيار: تحقيق 50% فأكثر من العادات يحافظ على استمرار السلسلة</span>
+        <span>المعيار: تحقيق 50% فأكثر يحفظ السلسلة · الأصفر يرمز ليوم محمي بدرع السلسلة</span>
         <div className="flex items-center gap-2">
           <span>أقل</span>
           <span className="w-3.5 h-3.5 rounded bg-[#EEF1EC] dark:bg-[#222E29]" aria-hidden="true" />
+          <span className="w-3.5 h-3.5 rounded bg-[#FDE68A] dark:bg-[#523A12]" title="درع السلسلة" aria-hidden="true" />
           <span className="w-3.5 h-3.5 rounded bg-[#CBE6DB] dark:bg-[#194032]" aria-hidden="true" />
           <span className="w-3.5 h-3.5 rounded bg-[#5BB396] dark:bg-[#1E7A5D]" aria-hidden="true" />
           <span className="w-3.5 h-3.5 rounded bg-[#0F6B52] dark:bg-[#2EB88A]" aria-hidden="true" />
@@ -137,3 +152,4 @@ export const CommitmentHeatmap: React.FC<CommitmentHeatmapProps> = ({
     </section>
   );
 };
+

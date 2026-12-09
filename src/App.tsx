@@ -10,10 +10,13 @@ import {
   Database,
   Download,
   FolderKanban,
+  Lock,
   LogIn,
   LogOut,
+  MapPin,
   Moon,
   Sun,
+  Sunrise,
   Sunset,
   Timer,
   Upload,
@@ -26,7 +29,8 @@ import { EveningAccountabilityModal } from './components/EveningAccountabilityMo
 import { FilesView } from './components/FilesView';
 import { FinanceView } from './components/FinanceView';
 import { FocusTimer4515 } from './components/FocusTimer4515';
-import { PlanView } from './components/PlanView';
+import { PinLockScreen, PinSetupModal } from './components/PinLockScreen';
+import { PlanSubTab, PlanView } from './components/PlanView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SosModal } from './components/SosModal';
 import { TodayView } from './components/TodayView';
@@ -34,6 +38,16 @@ import { createEmptyDayLog, useChallengeStore } from './hooks/useChallengeStore'
 import { evaluateCommitmentMonitor, sendAppNotification } from './lib/commitmentMonitor';
 import { exportChallengeToCsv } from './lib/exportCsv';
 import { signInWithGoogle, signOutAccount } from './lib/firebase';
+import {
+  addMinutesToHHMM,
+  computeDailyPrayerTimes,
+  PRESET_CITIES,
+} from './lib/prayerTimes';
+import {
+  loadPinLockConfig,
+  PinLockConfig,
+  savePinLockConfig,
+} from './lib/privacyLock';
 import {
   formatIsoDate,
   getChallengeDateStatus,
@@ -55,47 +69,71 @@ interface ReminderPrefs {
   eveningTime: string;
   postIshaEnabled: boolean;
   postIshaTime: string;
+  autoIshaByCity: boolean;
+  cityId: string;
+  customLat: number | null;
+  customLng: number | null;
+  postIshaOffsetMin: number;
   middayCheckEnabled: boolean;
+  morningAnchorEnabled: boolean;
+  morningAnchorTime: string;
+  morningAnchorHabitId: string; // '' means auto first habit
 }
 
 const REMINDER_STORAGE_KEY = 'challenge_90_reminders_v1';
 
 function loadReminderPrefs(): ReminderPrefs {
+  const defaults: ReminderPrefs = {
+    enabled: false,
+    breakfastTime: '08:00',
+    eveningTime: '21:15',
+    postIshaEnabled: true,
+    postIshaTime: '21:15',
+    autoIshaByCity: true,
+    cityId: 'casablanca',
+    customLat: null,
+    customLng: null,
+    postIshaOffsetMin: 15,
+    middayCheckEnabled: true,
+    morningAnchorEnabled: true,
+    morningAnchorTime: '07:30',
+    morningAnchorHabitId: '',
+  };
   try {
     const raw = localStorage.getItem(REMINDER_STORAGE_KEY);
-    if (!raw) {
-      return {
-        enabled: false,
-        breakfastTime: '08:00',
-        eveningTime: '21:15',
-        postIshaEnabled: true,
-        postIshaTime: '21:15',
-        middayCheckEnabled: true,
-      };
-    }
+    if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<ReminderPrefs>;
     const legacyEvening =
-      typeof parsed.eveningTime === 'string' ? parsed.eveningTime : '21:15';
+      typeof parsed.eveningTime === 'string' ? parsed.eveningTime : defaults.eveningTime;
     return {
       enabled: Boolean(parsed.enabled),
-      breakfastTime: typeof parsed.breakfastTime === 'string' ? parsed.breakfastTime : '08:00',
+      breakfastTime:
+        typeof parsed.breakfastTime === 'string' ? parsed.breakfastTime : defaults.breakfastTime,
       eveningTime: legacyEvening,
       postIshaEnabled:
         typeof parsed.postIshaEnabled === 'boolean' ? parsed.postIshaEnabled : true,
       postIshaTime:
         typeof parsed.postIshaTime === 'string' ? parsed.postIshaTime : legacyEvening,
+      autoIshaByCity:
+        typeof parsed.autoIshaByCity === 'boolean' ? parsed.autoIshaByCity : true,
+      cityId: typeof parsed.cityId === 'string' ? parsed.cityId : defaults.cityId,
+      customLat: typeof parsed.customLat === 'number' ? parsed.customLat : null,
+      customLng: typeof parsed.customLng === 'number' ? parsed.customLng : null,
+      postIshaOffsetMin:
+        typeof parsed.postIshaOffsetMin === 'number' && Number.isFinite(parsed.postIshaOffsetMin)
+          ? Math.max(5, Math.min(60, parsed.postIshaOffsetMin))
+          : 15,
       middayCheckEnabled:
         typeof parsed.middayCheckEnabled === 'boolean' ? parsed.middayCheckEnabled : true,
+      morningAnchorEnabled:
+        typeof parsed.morningAnchorEnabled === 'boolean' ? parsed.morningAnchorEnabled : true,
+      morningAnchorTime:
+        typeof parsed.morningAnchorTime === 'string' ? parsed.morningAnchorTime : '07:30',
+      morningAnchorHabitId:
+        typeof parsed.morningAnchorHabitId === 'string' ? parsed.morningAnchorHabitId : '',
     };
   } catch {
-    return {
-      enabled: false,
-      breakfastTime: '08:00',
-      eveningTime: '21:15',
-      postIshaEnabled: true,
-      postIshaTime: '21:15',
-      middayCheckEnabled: true,
-    };
+    return defaults;
   }
 }
 
@@ -126,6 +164,11 @@ function ChallengeAppContent() {
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [accountabilityOpen, setAccountabilityOpen] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
+  const [planSubTabRequest, setPlanSubTabRequest] = useState<PlanSubTab | undefined>(undefined);
+  const [pinConfig, setPinConfig] = useState<PinLockConfig>(() => loadPinLockConfig());
+  const [isAppLocked, setIsAppLocked] = useState<boolean>(() => loadPinLockConfig().enabled);
+  const [pinModalMode, setPinModalMode] = useState<'setup' | 'disable' | null>(null);
+  const [geoStatus, setGeoStatus] = useState<string | null>(null);
   const [testNotifFeedback, setTestNotifFeedback] = useState<string | null>(null);
   const [dbBackupFeedback, setDbBackupFeedback] = useState<{ ok: boolean; text: string } | null>(
     null
@@ -138,6 +181,61 @@ function ChallengeAppContent() {
   const dbRestoreInputRef = useRef<HTMLInputElement | null>(null);
   const lastSyncedStartDateRef = useRef<string>(store.profile.startDate);
   const lastSyncedTodayIsoRef = useRef<string>(todayIso);
+
+  const handleUpdatePinConfig = (next: PinLockConfig) => {
+    setPinConfig(next);
+    savePinLockConfig(next);
+    if (!next.enabled) {
+      setIsAppLocked(false);
+    }
+  };
+
+  // Auto-lock when app is hidden in background if PIN & auto-lock are enabled
+  useEffect(() => {
+    if (!pinConfig.enabled || !pinConfig.autoLockOnHide) return;
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        setIsAppLocked(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => document.removeEventListener('visibilitychange', onVisChange);
+  }, [pinConfig.enabled, pinConfig.autoLockOnHide]);
+
+  // Dynamic daily prayer times based on selected city or device GPS
+  const dailyPrayerTimes = useMemo(() => {
+    const refDate = new Date(`${todayIso}T12:00:00`);
+    if (
+      reminders.cityId === 'gps' &&
+      reminders.customLat !== null &&
+      reminders.customLng !== null
+    ) {
+      return computeDailyPrayerTimes(reminders.customLat, reminders.customLng, refDate, 17.5);
+    }
+    const city =
+      PRESET_CITIES.find((c) => c.id === reminders.cityId) ?? PRESET_CITIES[0];
+    return computeDailyPrayerTimes(city.lat, city.lng, refDate, city.ishaAngle);
+  }, [todayIso, reminders.cityId, reminders.customLat, reminders.customLng]);
+
+  const effectivePostIshaTime = useMemo(() => {
+    if (reminders.autoIshaByCity) {
+      return addMinutesToHHMM(dailyPrayerTimes.isha, reminders.postIshaOffsetMin);
+    }
+    return reminders.postIshaTime;
+  }, [
+    reminders.autoIshaByCity,
+    dailyPrayerTimes.isha,
+    reminders.postIshaOffsetMin,
+    reminders.postIshaTime,
+  ]);
+
+  const selectedMorningHabit = useMemo(() => {
+    if (reminders.morningAnchorHabitId) {
+      const found = store.habits.find((h) => h.id === reminders.morningAnchorHabitId);
+      if (found) return found;
+    }
+    return store.habits[0] ?? null;
+  }, [reminders.morningAnchorHabitId, store.habits]);
 
   // Real-time calendar rollover: automatically detect when midnight passes or app returns to foreground
   useEffect(() => {
@@ -212,7 +310,7 @@ function ChallengeAppContent() {
     [dateStatus.calendarDay, liveTodayLog, store.dailyLogs, store.habits, store.profile, store.kpis]
   );
 
-  // Digital Commitment Monitor & Post-Isha Accountability notification scheduler
+  // Digital Commitment Monitor, Smart Morning Anchor & Dynamic Post-Isha Accountability scheduler
   useEffect(() => {
     if (!reminders.enabled) return;
 
@@ -224,7 +322,15 @@ function ChallengeAppContent() {
       const stamp = `${now.toDateString()}_${currentHHMM}`;
       if (lastFiredMinuteRef.current === stamp) return;
 
-      if (currentHHMM === reminders.breakfastTime) {
+      if (reminders.morningAnchorEnabled && currentHHMM === reminders.morningAnchorTime) {
+        lastFiredMinuteRef.current = stamp;
+        const anchorTitle = selectedMorningHabit?.title ?? 'إبعاد الهاتف والبدء بتركيز';
+        void sendAppNotification(
+          'تحدي 90 يوماً — عادتك الأساسية لبدء الصباح',
+          `ابدأ صباحك الآن بهذه العادة الواحدة فقط: ${anchorTitle}. إنجازها يفتح لك يوماً منضبطاً.`,
+          'challenge-morning-anchor'
+        );
+      } else if (currentHHMM === reminders.breakfastTime) {
         lastFiredMinuteRef.current = stamp;
         void sendAppNotification(
           'تحدي 90 يوماً — قاعدة الصباح',
@@ -242,7 +348,7 @@ function ChallengeAppContent() {
           `نسبة التزامك حتى الآن ${liveTodayAssessment.todayCompositeScore}% (${liveTodayAssessment.todayHabitsDone} من ${liveTodayAssessment.todayHabitsTotal} عادات). استدرك الآن بعادة واحدة!`,
           'challenge-midday'
         );
-      } else if (reminders.postIshaEnabled && currentHHMM === reminders.postIshaTime) {
+      } else if (reminders.postIshaEnabled && currentHHMM === effectivePostIshaTime) {
         lastFiredMinuteRef.current = stamp;
         const done = liveTodayAssessment.todayHabitsDone;
         const total = liveTodayAssessment.todayHabitsTotal;
@@ -265,7 +371,13 @@ function ChallengeAppContent() {
 
     const timer = window.setInterval(tickReminders, 20000);
     return () => window.clearInterval(timer);
-  }, [reminders, liveTodayAssessment, dateStatus.calendarDay]);
+  }, [
+    reminders,
+    effectivePostIshaTime,
+    selectedMorningHabit,
+    liveTodayAssessment,
+    dateStatus.calendarDay,
+  ]);
 
   const currentDayLog = useMemo(
     () =>
@@ -333,6 +445,30 @@ function ChallengeAppContent() {
       sent
         ? 'تم إرسال تنبيه تجريبي بنجاح! سيصلك نفس الإشعار يومياً بعد العشاء.'
         : 'تعذر عرض الإشعار داخل نافذة المعاينة، جرّب فتح التطبيق مباشرة في المتصفح أو تثبيته على الهاتف.'
+    );
+  };
+
+  const handleDetectGpsForPrayer = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGeoStatus('تحديد الموقع غير مدعوم في هذا المتصفح — اختر مدينتك من القائمة.');
+      return;
+    }
+    setGeoStatus('جارٍ تحديد موقعك لحساب وقت العشاء بدقة...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setReminders((prev) => ({
+          ...prev,
+          autoIshaByCity: true,
+          cityId: 'gps',
+          customLat: Number(pos.coords.latitude.toFixed(4)),
+          customLng: Number(pos.coords.longitude.toFixed(4)),
+        }));
+        setGeoStatus('تم ضبط موقعك تلقائياً وحساب وقت صلاة العشاء محلياً على جهازك.');
+      },
+      () => {
+        setGeoStatus('تعذر الوصول للموقع — يمكنك اختيار أقرب مدينة من القائمة.');
+      },
+      { timeout: 8000 }
     );
   };
 
@@ -507,6 +643,7 @@ function ChallengeAppContent() {
             dailyLogs={store.dailyLogs}
             habits={store.habits}
             archivedHabits={store.archivedHabits}
+            excusedDays={store.excusedDays}
             kpis={store.kpis}
             selectedDay={selectedDay}
             dateStatus={dateStatus}
@@ -515,15 +652,21 @@ function ChallengeAppContent() {
             onUpsertDailyLog={store.upsertDailyLog}
             onToggleHabitForDay={store.toggleHabitForDay}
             onTogglePrayerForDay={store.togglePrayerForDay}
+            onActivateStreakShield={store.activateStreakShield}
+            onRemoveStreakShield={store.removeStreakShield}
             onAddHabit={store.addHabit}
             onUpdateHabit={store.updateHabit}
             onDeleteOrArchiveHabit={store.deleteOrArchiveHabit}
             onRestoreHabit={store.restoreHabit}
-            postIshaTime={reminders.postIshaTime}
+            postIshaTime={effectivePostIshaTime}
             remindersEnabled={reminders.enabled && reminders.postIshaEnabled}
             onOpenAccountability={() => setAccountabilityOpen(true)}
             onOpenReminderSettings={openReminderSettings}
             onOpenSos={() => setSosOpen(true)}
+            onOpenAnalytics={() => {
+              setPlanSubTabRequest('analytics');
+              setActiveTab('plan');
+            }}
             onNavigateTab={setActiveTab}
           />
         )}
@@ -567,6 +710,9 @@ function ChallengeAppContent() {
             selectedDay={selectedDay}
             dailyLogs={store.dailyLogs}
             weeklyReviews={store.weeklyReviews}
+            kpis={store.kpis}
+            excusedDays={store.excusedDays}
+            preferredSubTab={planSubTabRequest}
             onUpdateStartDate={store.updateStartDate}
             onAddHabit={store.addHabit}
             onUpdateHabit={store.updateHabit}
@@ -746,6 +892,82 @@ function ChallengeAppContent() {
               )}
             </div>
 
+            {/* Local Privacy PIN Lock Card */}
+            <div className="rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] p-4 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#EEF1EC] dark:bg-[#1E2925] text-[#0F6B52] dark:text-[#34D399] flex items-center justify-center shrink-0">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
+                      قفل الخصوصية برمز سري (PIN)
+                    </p>
+                    <p className="text-xs text-[#6C7A72] dark:text-[#8CA095] leading-relaxed">
+                      {pinConfig.enabled
+                        ? 'يومياتك ومحاسبتك وميزانيتك محمية برمز سري محلي من 4 أرقام.'
+                        : 'احمِ يومياتك ومحاسبتك المسائية برمز سري محلي على هاتفك.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {pinConfig.enabled ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountSheetOpen(false);
+                        setIsAppLocked(true);
+                      }}
+                      className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3 text-xs font-semibold text-white hover:bg-[#0C5742] whitespace-nowrap"
+                    >
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>قفل الآن</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPinModalMode('setup')}
+                      className="min-h-[40px] px-3 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] whitespace-nowrap"
+                    >
+                      تغيير الرمز
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPinModalMode('disable')}
+                      className="min-h-[40px] px-3 rounded-xl border border-[#F0C8B8] dark:border-[#542D1E] text-xs font-semibold text-[#C2410C] dark:text-[#FB923C] hover:bg-[#FDF4F0] dark:hover:bg-[#241610] whitespace-nowrap"
+                    >
+                      إلغاء القفل
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setPinModalMode('setup')}
+                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3.5 text-xs font-semibold text-white hover:bg-[#0C5742]"
+                  >
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>تفعيل الرمز السري (4 أرقام)</span>
+                  </button>
+                )}
+              </div>
+
+              {pinConfig.enabled && (
+                <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#EEF1EC] dark:border-[#23302B] text-xs text-[#4E5D55] dark:text-[#9EB0A6] cursor-pointer">
+                  <span>قفل التطبيق تلقائياً عند مغادرة الشاشة</span>
+                  <input
+                    type="checkbox"
+                    checked={pinConfig.autoLockOnHide}
+                    onChange={(e) =>
+                      handleUpdatePinConfig({ ...pinConfig, autoLockOnHide: e.target.checked })
+                    }
+                    className="h-4 w-4 accent-[#0F6B52] shrink-0"
+                  />
+                </label>
+              )}
+            </div>
+
             {/* Challenge Start Date Setting */}
             <div className="rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] p-4 flex items-center justify-between gap-3">
               <div className="space-y-0.5 min-w-0">
@@ -850,7 +1072,7 @@ function ChallengeAppContent() {
                 </p>
               )}
 
-              {/* Dedicated Post-Isha Accountability Setting (always visible so user can configure time immediately) */}
+              {/* Dynamic Post-Isha Prayer Schedule & Accountability Setting */}
               <div className="rounded-xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-3.5 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-0.5">
@@ -858,7 +1080,11 @@ function ChallengeAppContent() {
                       تنبيه المحاسبة المسائية بعد صلاة العشاء
                     </p>
                     <p className="text-[11px] sm:text-xs text-[#6C7A72] dark:text-[#8CA095] leading-relaxed">
-                      ينبهك التطبيق بإشعار يومي لتملأ عدد العادات التي التزمت بها ويقيّم المراقب الرقمي يومك.
+                      يتكيّف تلقائياً مع تغيّر وقت العشاء في مدينتك طوال فصول السنة (موعد اليوم:{' '}
+                      <strong className="font-mono text-[#0F6B52] dark:text-[#6EE7B7]">
+                        {effectivePostIshaTime}
+                      </strong>
+                      ).
                     </p>
                   </div>
                   <input
@@ -872,50 +1098,180 @@ function ChallengeAppContent() {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#EEF1EC] dark:border-[#23302B]">
-                  <label className="space-y-1">
-                    <span className="block text-[11px] font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
-                      وقت المحاسبة بعد العشاء
+                {/* Auto Prayer Time Toggle + City Selector */}
+                <div className="space-y-2.5 pt-2 border-t border-[#EEF1EC] dark:border-[#23302B]">
+                  <label className="flex items-center justify-between gap-2 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE] cursor-pointer">
+                    <span>حساب تلقائي بعد صلاة العشاء حسب المدينة</span>
+                    <input
+                      type="checkbox"
+                      checked={reminders.autoIshaByCity}
+                      onChange={(e) =>
+                        setReminders((prev) => ({ ...prev, autoIshaByCity: e.target.checked }))
+                      }
+                      className="h-4 w-4 accent-[#0F6B52] shrink-0"
+                    />
+                  </label>
+
+                  {reminders.autoIshaByCity ? (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <select
+                          aria-label="اختر مدينتك لحساب وقت العشاء"
+                          value={reminders.cityId}
+                          onChange={(e) =>
+                            setReminders((prev) => ({ ...prev, cityId: e.target.value }))
+                          }
+                          className="min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]"
+                        >
+                          {reminders.cityId === 'gps' && (
+                            <option value="gps">موقعي الحالي (GPS)</option>
+                          )}
+                          {PRESET_CITIES.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} — {c.country}
+                            </option>
+                          ))}
+                        </select>
+
+                        <select
+                          aria-label="مدة الانتظار بعد أذان العشاء"
+                          value={reminders.postIshaOffsetMin}
+                          onChange={(e) =>
+                            setReminders((prev) => ({
+                              ...prev,
+                              postIshaOffsetMin: Number(e.target.value),
+                            }))
+                          }
+                          className="min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]"
+                        >
+                          <option value={10}>بعد العشاء بـ 10 دقائق</option>
+                          <option value={15}>بعد العشاء بـ 15 دقيقة</option>
+                          <option value={20}>بعد العشاء بـ 20 دقيقة</option>
+                          <option value={30}>بعد العشاء بـ 30 دقيقة</option>
+                        </select>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#4E5D55] dark:text-[#9EB0A6]">
+                        <span className="font-mono tabular-nums">
+                          العشاء اليوم: {dailyPrayerTimes.isha} · التنبيه: {effectivePostIshaTime}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleDetectGpsForPrayer}
+                          className="inline-flex items-center gap-1 font-semibold text-[#0F6B52] dark:text-[#34D399] hover:underline"
+                        >
+                          <MapPin className="w-3.5 h-3.5 shrink-0" />
+                          <span>استخدام موقعي (GPS)</span>
+                        </button>
+                      </div>
+                      {geoStatus && (
+                        <p className="text-[11px] text-[#0F6B52] dark:text-[#6EE7B7]">{geoStatus}</p>
+                      )}
+                    </div>
+                  ) : (
+                    <label className="block space-y-1">
+                      <span className="block text-[11px] font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
+                        وقت المحاسبة بعد العشاء (يدوي)
+                      </span>
+                      <input
+                        type="time"
+                        value={reminders.postIshaTime}
+                        onChange={(e) =>
+                          setReminders((prev) => ({
+                            ...prev,
+                            postIshaTime: e.target.value,
+                            eveningTime: e.target.value,
+                          }))
+                        }
+                        className="w-full min-h-[42px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-sm font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
+                      />
+                    </label>
+                  )}
+                </div>
+
+                {/* Smart Morning Single-Habit Priority Reminder */}
+                <div className="space-y-2 pt-2.5 border-t border-[#EEF1EC] dark:border-[#23302B]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#16201B] dark:text-[#EDF2EE]">
+                      <Sunrise className="w-4 h-4 text-[#0F6B52] dark:text-[#34D399] shrink-0" />
+                      <span>تذكير الصباح الباكر بعادة واحدة أساسية</span>
                     </span>
                     <input
-                      type="time"
-                      value={reminders.postIshaTime}
+                      type="checkbox"
+                      checked={reminders.morningAnchorEnabled}
                       onChange={(e) =>
                         setReminders((prev) => ({
                           ...prev,
-                          postIshaTime: e.target.value,
-                          eveningTime: e.target.value,
+                          morningAnchorEnabled: e.target.checked,
                         }))
                       }
-                      className="w-full min-h-[42px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-sm font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
+                      className="h-4 w-4 accent-[#0F6B52] shrink-0"
                     />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="block text-[11px] font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
-                      تذكير الفطور قبل القهوة
-                    </span>
+                  </div>
+
+                  {reminders.morningAnchorEnabled && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select
+                        aria-label="العادة الأساسية للتذكير الصباحي"
+                        value={reminders.morningAnchorHabitId}
+                        onChange={(e) =>
+                          setReminders((prev) => ({
+                            ...prev,
+                            morningAnchorHabitId: e.target.value,
+                          }))
+                        }
+                        className="min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]"
+                      >
+                        <option value="">تلقائي (أول عادة صباحية)</option>
+                        {store.habits.map((h) => (
+                          <option key={h.id} value={h.id}>
+                            {h.title}
+                          </option>
+                        ))}
+                      </select>
+
+                      <input
+                        type="time"
+                        aria-label="وقت تذكير الصباح الباكر"
+                        value={reminders.morningAnchorTime}
+                        onChange={(e) =>
+                          setReminders((prev) => ({
+                            ...prev,
+                            morningAnchorTime: e.target.value,
+                          }))
+                        }
+                        className="min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-sm font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Breakfast & Midday Check */}
+                <div className="space-y-2 pt-2.5 border-t border-[#EEF1EC] dark:border-[#23302B]">
+                  <label className="flex items-center justify-between gap-2 text-xs text-[#4E5D55] dark:text-[#9EB0A6]">
+                    <span>تذكير الفطور قبل القهوة</span>
                     <input
                       type="time"
                       value={reminders.breakfastTime}
                       onChange={(e) =>
                         setReminders((prev) => ({ ...prev, breakfastTime: e.target.value }))
                       }
-                      className="w-full min-h-[42px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-sm font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
+                      className="min-h-[38px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 text-xs text-[#4E5D55] dark:text-[#9EB0A6] cursor-pointer">
+                    <span>تنبيه المراقب الرقمي منتصف اليوم (14:30) عند تراجع الالتزام</span>
+                    <input
+                      type="checkbox"
+                      checked={reminders.middayCheckEnabled}
+                      onChange={(e) =>
+                        setReminders((prev) => ({ ...prev, middayCheckEnabled: e.target.checked }))
+                      }
+                      className="h-4 w-4 accent-[#0F6B52] shrink-0"
                     />
                   </label>
                 </div>
-
-                <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#EEF1EC] dark:border-[#23302B] text-xs text-[#4E5D55] dark:text-[#9EB0A6] cursor-pointer">
-                  <span>تنبيه المراقب الرقمي منتصف اليوم (14:30) عند تراجع الالتزام</span>
-                  <input
-                    type="checkbox"
-                    checked={reminders.middayCheckEnabled}
-                    onChange={(e) =>
-                      setReminders((prev) => ({ ...prev, middayCheckEnabled: e.target.checked }))
-                    }
-                    className="h-4 w-4 accent-[#0F6B52] shrink-0"
-                  />
-                </label>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -1005,6 +1361,24 @@ function ChallengeAppContent() {
           await store.upsertDailyLog(selectedDay, { noSmartphone: true });
         }}
         onSaveAvoidedPurchase={store.addMicroEntry}
+      />
+
+      {/* Local Privacy PIN Lock Overlay */}
+      {pinConfig.enabled && isAppLocked && (
+        <PinLockScreen
+          config={pinConfig}
+          onUnlock={() => setIsAppLocked(false)}
+          onUpdateConfig={handleUpdatePinConfig}
+        />
+      )}
+
+      {/* PIN Setup / Change / Disable Modal */}
+      <PinSetupModal
+        open={pinModalMode !== null}
+        mode={pinModalMode ?? 'setup'}
+        config={pinConfig}
+        onClose={() => setPinModalMode(null)}
+        onSaveConfig={handleUpdatePinConfig}
       />
 
       <OfflineIndicator />

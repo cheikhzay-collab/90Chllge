@@ -1,19 +1,24 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Calendar, ChevronDown, ChevronUp, Pencil, Plus, ShieldAlert } from 'lucide-react';
 import {
   DIAGNOSTIC_PILLARS,
   IRON_RULES,
   ROADMAP_PHASES,
 } from '../data/challengeBlueprint';
+import { ExcusedDaysMap } from '../lib/streakShield';
 import {
+  ChallengeKPIs,
   DailyLog,
   HabitItem,
   UserChallengeProfile,
   WeeklyReview,
 } from '../types/challenge';
+import { AnalyticsInsightsSection } from './AnalyticsInsightsSection';
 import { HabitEditorModal } from './HabitEditorModal';
 import { HabitIconBadge } from './HabitIcon';
 import { WeeklyReviewSection } from './WeeklyReviewSection';
+
+export type PlanSubTab = 'analytics' | 'roadmap' | 'weekly' | 'diagnostic' | 'rules';
 
 interface PlanViewProps {
   profile: UserChallengeProfile;
@@ -21,6 +26,9 @@ interface PlanViewProps {
   selectedDay: number;
   dailyLogs: Record<string, DailyLog>;
   weeklyReviews: Record<string, WeeklyReview>;
+  kpis: ChallengeKPIs;
+  excusedDays: ExcusedDaysMap;
+  preferredSubTab?: PlanSubTab;
   onUpdateStartDate: (newStartDate: string) => Promise<void>;
   onAddHabit: (title: string, application: string, icon?: string) => Promise<void>;
   onUpdateHabit: (
@@ -42,17 +50,26 @@ export const PlanView: React.FC<PlanViewProps> = ({
   selectedDay,
   dailyLogs,
   weeklyReviews,
+  kpis,
+  excusedDays,
+  preferredSubTab,
   onUpdateStartDate,
   onAddHabit,
   onUpdateHabit,
   onDeleteOrArchiveHabit,
   onSaveWeeklyReview,
 }) => {
-  const [subTab, setSubTab] = useState<'roadmap' | 'weekly' | 'diagnostic' | 'rules'>('roadmap');
+  const [subTab, setSubTab] = useState<PlanSubTab>(preferredSubTab ?? 'analytics');
   const [expandedPillarId, setExpandedPillarId] = useState<string>(DIAGNOSTIC_PILLARS[0].id);
   const [habitModalOpen, setHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<HabitItem | null>(null);
   const [expandedHabits, setExpandedHabits] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (preferredSubTab) {
+      setSubTab(preferredSubTab);
+    }
+  }, [preferredSubTab]);
 
   const toggleExpandHabit = (habitId: string) => {
     setExpandedHabits((prev) => ({ ...prev, [habitId]: !prev[habitId] }));
@@ -97,7 +114,18 @@ export const PlanView: React.FC<PlanViewProps> = ({
       </div>
 
       {/* Sub-navigation Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-[#EEF1EC] dark:bg-[#161E1B]">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1.5 rounded-2xl bg-[#EEF1EC] dark:bg-[#161E1B]">
+        <button
+          type="button"
+          onClick={() => setSubTab('analytics')}
+          className={`min-h-[44px] px-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap truncate ${
+            subTab === 'analytics'
+              ? 'bg-white dark:bg-[#24312C] text-[#16201B] dark:text-[#EDF2EE] shadow-xs'
+              : 'text-[#4E5D55] dark:text-[#9EB0A6]'
+          }`}
+        >
+          التحليلات والإنجاز
+        </button>
         <button
           type="button"
           onClick={() => setSubTab('roadmap')}
@@ -143,6 +171,17 @@ export const PlanView: React.FC<PlanViewProps> = ({
           العادات والقواعد
         </button>
       </div>
+
+      {/* 0. Habit Analytics & Achievement Card */}
+      {subTab === 'analytics' && (
+        <AnalyticsInsightsSection
+          profile={profile}
+          dailyLogs={dailyLogs}
+          habits={habits}
+          kpis={kpis}
+          excusedDays={excusedDays}
+        />
+      )}
 
       {/* 1.5 Weekly Review */}
       {subTab === 'weekly' && (

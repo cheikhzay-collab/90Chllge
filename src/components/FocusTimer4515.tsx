@@ -1,6 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Eye, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import {
+  Check,
+  CloudRain,
+  Eye,
+  Headphones,
+  Pause,
+  Play,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  Waves,
+  Wind,
+} from 'lucide-react';
 import { EYE_REST_CHECKLIST } from '../data/challengeBlueprint';
+import {
+  AMBIENT_SOUND_OPTIONS,
+  ambientAudio,
+  AmbientSoundId,
+  playTransitionChime,
+} from '../lib/ambientAudio';
 import { addDaysToIso, DailyLog, formatArabicFullDate } from '../types/challenge';
 
 type TimerMode = 'focus45' | 'rest15' | 'start5';
@@ -29,35 +47,13 @@ const MODE_CONFIG: Record<
   },
 };
 
+const AMBIENT_PREF_KEY = 'challenge_90_ambient_v1';
+
 interface FocusTimer4515Props {
   selectedDay: number;
   startDate: string;
   currentLog: DailyLog;
   onLogFocusBlock: (addHours: number, addEyeRestSession: boolean) => Promise<void>;
-}
-
-function playGentleChime() {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const notes = [523.25, 659.25, 783.99];
-    notes.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.001, ctx.currentTime + i * 0.18);
-      gain.gain.exponentialRampToValueAtTime(0.14, ctx.currentTime + i * 0.18 + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + i * 0.18 + 0.55);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(ctx.currentTime + i * 0.18);
-      osc.stop(ctx.currentTime + i * 0.18 + 0.6);
-    });
-  } catch {
-    // Audio playback blocked by browser autoplay policy
-  }
 }
 
 export const FocusTimer4515: React.FC<FocusTimer4515Props> = ({
@@ -71,11 +67,108 @@ export const FocusTimer4515: React.FC<FocusTimer4515Props> = ({
   const [remainingSec, setRemainingSec] = useState(MODE_CONFIG.focus45.durationSec);
   const [isRunning, setIsRunning] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [ambientSound, setAmbientSound] = useState<AmbientSoundId>(() => {
+    try {
+      const raw = localStorage.getItem(AMBIENT_PREF_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { sound?: AmbientSoundId };
+        if (
+          parsed.sound === 'none' ||
+          parsed.sound === 'rain' ||
+          parsed.sound === 'brown' ||
+          parsed.sound === 'wind' ||
+          parsed.sound === 'waves'
+        ) {
+          return parsed.sound;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return 'none';
+  });
+  const [ambientVolume, setAmbientVolume] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem(AMBIENT_PREF_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { volume?: number };
+        if (typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)) {
+          return Math.max(0.05, Math.min(1, parsed.volume));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return 0.4;
+  });
+  const [ambientPlaying, setAmbientPlaying] = useState(false);
+  const [syncAudioWithTimer, setSyncAudioWithTimer] = useState(true);
   const [checkedSteps, setCheckedSteps] = useState<number[]>([]);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const endTimestampRef = useRef<number | null>(null);
 
   const totalSec = MODE_CONFIG[mode].durationSec;
+
+  // Save ambient sound choice locally
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        AMBIENT_PREF_KEY,
+        JSON.stringify({ sound: ambientSound, volume: ambientVolume })
+      );
+    } catch {
+      // ignore
+    }
+  }, [ambientSound, ambientVolume]);
+
+  // Stop ambient audio cleanly on unmount
+  useEffect(() => {
+    return () => {
+      ambientAudio.stop();
+    };
+  }, []);
+
+  // Sync ambient audio playback state when volume or timer state changes
+  useEffect(() => {
+    ambientAudio.setVolume(ambientVolume);
+  }, [ambientVolume]);
+
+  useEffect(() => {
+    if (!syncAudioWithTimer) return;
+    if (isRunning && ambientSound !== 'none' && mode !== 'rest15') {
+      ambientAudio.start(ambientSound, ambientVolume);
+      setAmbientPlaying(true);
+    } else if (!isRunning || mode === 'rest15') {
+      ambientAudio.stop();
+      setAmbientPlaying(false);
+    }
+  }, [isRunning, mode, ambientSound, syncAudioWithTimer, ambientVolume]);
+
+  const handleSelectAmbient = (nextSound: AmbientSoundId) => {
+    setAmbientSound(nextSound);
+    if (nextSound === 'none') {
+      ambientAudio.stop();
+      setAmbientPlaying(false);
+      return;
+    }
+    // Start preview immediately so user hears the relaxing soundscape on tap
+    ambientAudio.start(nextSound, ambientVolume);
+    setAmbientPlaying(true);
+  };
+
+  const handleToggleAmbientPreview = () => {
+    if (ambientPlaying) {
+      ambientAudio.stop();
+      setAmbientPlaying(false);
+    } else if (ambientSound !== 'none') {
+      ambientAudio.start(ambientSound, ambientVolume);
+      setAmbientPlaying(true);
+    } else {
+      setAmbientSound('rain');
+      ambientAudio.start('rain', ambientVolume);
+      setAmbientPlaying(true);
+    }
+  };
 
   const switchMode = (nextMode: TimerMode) => {
     setIsRunning(false);
@@ -88,10 +181,15 @@ export const FocusTimer4515: React.FC<FocusTimer4515Props> = ({
   const handleTimerComplete = useCallback(async () => {
     setIsRunning(false);
     endTimestampRef.current = null;
-    if (soundEnabled) playGentleChime();
+    ambientAudio.stop();
+    setAmbientPlaying(false);
+
+    if (soundEnabled) {
+      playTransitionChime(mode === 'focus45' ? 'focusDone' : mode === 'rest15' ? 'restDone' : 'quick');
+    }
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       try {
-        navigator.vibrate([200, 100, 200]);
+        navigator.vibrate(mode === 'focus45' ? [220, 110, 220] : [180, 90, 180]);
       } catch {
         // Ignore unsupported vibration
       }
@@ -190,6 +288,14 @@ export const FocusTimer4515: React.FC<FocusTimer4515Props> = ({
     );
   };
 
+  const renderAmbientIcon = (id: AmbientSoundId) => {
+    if (id === 'rain') return <CloudRain className="w-4 h-4 shrink-0" />;
+    if (id === 'wind') return <Wind className="w-4 h-4 shrink-0" />;
+    if (id === 'waves') return <Waves className="w-4 h-4 shrink-0" />;
+    if (id === 'brown') return <Headphones className="w-4 h-4 shrink-0" />;
+    return <VolumeX className="w-4 h-4 shrink-0" />;
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -208,7 +314,7 @@ export const FocusTimer4515: React.FC<FocusTimer4515Props> = ({
           className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-[#E4E7E2] dark:border-[#25312C] bg-white dark:bg-[#161E1B] px-3.5 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]"
         >
           {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-          <span>{soundEnabled ? 'التنبيه الصوتي مفعل' : 'صامت'}</span>
+          <span>{soundEnabled ? 'نغمة الانتهاء مفعّلة' : 'صامت'}</span>
         </button>
       </div>
 
@@ -240,80 +346,166 @@ export const FocusTimer4515: React.FC<FocusTimer4515Props> = ({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Main Countdown Ring */}
-        <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-6 sm:p-8 flex flex-col items-center text-center space-y-6">
-          <div className="relative w-60 h-60 sm:w-64 sm:h-64 flex items-center justify-center">
-            <svg className="w-full h-full -rotate-90" viewBox="0 0 240 240" aria-hidden="true">
-              <circle
-                cx="120"
-                cy="120"
-                r={radius}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="10"
-                className="text-[#EEF1EC] dark:text-[#23302B]"
-              />
-              <circle
-                cx="120"
-                cy="120"
-                r={radius}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="10"
-                strokeLinecap="round"
-                strokeDasharray={circumference}
-                strokeDashoffset={strokeDashoffset}
-                className={
-                  mode === 'rest15'
-                    ? 'text-[#0F6B52] dark:text-[#34D399] transition-all duration-300'
-                    : 'text-[#16201B] dark:text-[#EDF2EE] transition-all duration-300'
-                }
-              />
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center space-y-1">
-              <span className="text-xs font-medium text-[#6C7A72] dark:text-[#8CA095]">
-                {MODE_CONFIG[mode].label}
-              </span>
-              <span
-                dir="ltr"
-                className="text-5xl sm:text-6xl font-bold font-mono tabular-nums tracking-tight text-[#16201B] dark:text-[#EDF2EE]"
-              >
-                {minutes}:{seconds}
-              </span>
+        {/* Main Countdown Ring + Ambient Focus Audio */}
+        <div className="lg:col-span-7 space-y-6">
+          <section className="rounded-3xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-6 sm:p-8 flex flex-col items-center text-center space-y-6">
+            <div className="relative w-60 h-60 sm:w-64 sm:h-64 flex items-center justify-center">
+              <svg className="w-full h-full -rotate-90" viewBox="0 0 240 240" aria-hidden="true">
+                <circle
+                  cx="120"
+                  cy="120"
+                  r={radius}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="10"
+                  className="text-[#EEF1EC] dark:text-[#23302B]"
+                />
+                <circle
+                  cx="120"
+                  cy="120"
+                  r={radius}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="10"
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={strokeDashoffset}
+                  className={
+                    mode === 'rest15'
+                      ? 'text-[#0F6B52] dark:text-[#34D399] transition-all duration-300'
+                      : 'text-[#16201B] dark:text-[#EDF2EE] transition-all duration-300'
+                  }
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center space-y-1">
+                <span className="text-xs font-medium text-[#6C7A72] dark:text-[#8CA095]">
+                  {MODE_CONFIG[mode].label}
+                </span>
+                <span
+                  dir="ltr"
+                  className="text-5xl sm:text-6xl font-bold font-mono tabular-nums tracking-tight text-[#16201B] dark:text-[#EDF2EE]"
+                >
+                  {minutes}:{seconds}
+                </span>
+              </div>
             </div>
-          </div>
 
-          <p className="text-sm text-[#4E5D55] dark:text-[#9EB0A6] max-w-md leading-relaxed">
-            {MODE_CONFIG[mode].subtitle}
-          </p>
+            <p className="text-sm text-[#4E5D55] dark:text-[#9EB0A6] max-w-md leading-relaxed">
+              {MODE_CONFIG[mode].subtitle}
+            </p>
 
-          <div className="w-full max-w-sm flex items-center gap-3">
+            <div className="w-full max-w-sm flex items-center gap-3">
+              <button
+                type="button"
+                onClick={toggleRun}
+                className="flex-1 min-h-[52px] inline-flex items-center justify-center gap-2 rounded-2xl bg-[#0F6B52] text-white text-base font-semibold hover:bg-[#0C5742] active:scale-[0.98] transition-all"
+              >
+                {isRunning ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+                <span>{isRunning ? 'إيقاف مؤقت' : 'ابدأ المؤقت'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={resetTimer}
+                aria-label="إعادة ضبط المؤقت"
+                className="min-h-[52px] min-w-[52px] flex items-center justify-center rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] bg-[#F6F7F5] dark:bg-[#0E1412] text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]"
+              >
+                <RotateCcw className="w-5 h-5" />
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={toggleRun}
-              className="flex-1 min-h-[52px] inline-flex items-center justify-center gap-2 rounded-2xl bg-[#0F6B52] text-white text-base font-semibold hover:bg-[#0C5742] active:scale-[0.98] transition-all"
+              onClick={() => void handleManualLog()}
+              className="min-h-[44px] text-sm font-medium text-[#0F6B52] dark:text-[#2EB88A] hover:underline px-3"
             >
-              {isRunning ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
-              <span>{isRunning ? 'إيقاف مؤقت' : 'ابدأ المؤقت'}</span>
+              {MODE_CONFIG[mode].actionLabel}
             </button>
-            <button
-              type="button"
-              onClick={resetTimer}
-              aria-label="إعادة ضبط المؤقت"
-              className="min-h-[52px] min-w-[52px] flex items-center justify-center rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] bg-[#F6F7F5] dark:bg-[#0E1412] text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]"
-            >
-              <RotateCcw className="w-5 h-5" />
-            </button>
-          </div>
+          </section>
 
-          <button
-            type="button"
-            onClick={() => void handleManualLog()}
-            className="min-h-[44px] text-sm font-medium text-[#0F6B52] dark:text-[#2EB88A] hover:underline px-3"
-          >
-            {MODE_CONFIG[mode].actionLabel}
-          </button>
-        </section>
+          {/* Offline Ambient Focus Soundscapes */}
+          <section className="rounded-3xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#E6F3EE] dark:bg-[#163228] text-[#0F6B52] dark:text-[#34D399] flex items-center justify-center shrink-0">
+                  <Headphones className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm sm:text-base font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
+                    أصوات التركيز الهادئة (بدون إنترنت)
+                  </h2>
+                  <p className="text-xs text-[#6C7A72] dark:text-[#8CA095]">
+                    صوت خلفي ناعم يعزل الضوضاء أثناء العمل العميق
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleToggleAmbientPreview}
+                className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  ambientPlaying
+                    ? 'bg-[#0F6B52] text-white'
+                    : 'border border-[#D4DCD6] dark:border-[#2C3A34] text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]'
+                }`}
+              >
+                {ambientPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                <span>{ambientPlaying ? 'إيقاف الصوت' : 'تشغيل الخلفية'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {AMBIENT_SOUND_OPTIONS.map((opt) => {
+                const active = ambientSound === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleSelectAmbient(opt.id)}
+                    title={opt.description}
+                    className={`min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-[#E6F3EE] dark:bg-[#163228] border-[#0F6B52] dark:border-[#2EB88A] text-[#0F6B52] dark:text-[#6EE7B7]'
+                        : 'bg-[#F6F7F5] dark:bg-[#0E1412] border-[#E4E7E2] dark:border-[#25312C] text-[#4E5D55] dark:text-[#9EB0A6]'
+                    }`}
+                  >
+                    {renderAmbientIcon(opt.id)}
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {ambientSound !== 'none' && (
+              <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-[#EEF1EC] dark:border-[#23302B]">
+                <label className="flex-1 min-w-[180px] flex items-center gap-3 text-xs text-[#4E5D55] dark:text-[#9EB0A6]">
+                  <Volume2 className="w-4 h-4 shrink-0 text-[#0F6B52] dark:text-[#34D399]" />
+                  <span className="shrink-0">مستوى الصوت</span>
+                  <input
+                    type="range"
+                    min={5}
+                    max={100}
+                    value={Math.round(ambientVolume * 100)}
+                    onChange={(e) => setAmbientVolume(Number(e.target.value) / 100)}
+                    className="flex-1 accent-[#0F6B52] cursor-pointer"
+                  />
+                  <span className="font-mono tabular-nums w-8 text-left">
+                    {Math.round(ambientVolume * 100)}%
+                  </span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 text-xs text-[#4E5D55] dark:text-[#9EB0A6] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={syncAudioWithTimer}
+                    onChange={(e) => setSyncAudioWithTimer(e.target.checked)}
+                    className="h-4 w-4 accent-[#0F6B52]"
+                  />
+                  <span>ربط التشغيل التلقائي بالمؤقت</span>
+                </label>
+              </div>
+            )}
+          </section>
+        </div>
 
         {/* 15-Minute Eye & Posture Rest Routine */}
         <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] overflow-hidden">
@@ -366,3 +558,4 @@ export const FocusTimer4515: React.FC<FocusTimer4515Props> = ({
     </div>
   );
 };
+
