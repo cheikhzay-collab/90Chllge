@@ -1,0 +1,421 @@
+{
+  "entities": {
+    "UserChallengeProfile": {
+      "title": "UserChallengeProfile",
+      "description": "Personal 90-day challenge configuration and start date for a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "ISO start date (YYYY-MM-DD) for the 90-day challenge."
+        },
+        "dailyDeepWorkTargetHours": {
+          "type": "number",
+          "description": "Target hours of deep work per day (1 to 12)."
+        },
+        "totalTargetFiles": {
+          "type": "number",
+          "description": "Total target accumulated pending files to close (1 to 100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "startDate",
+        "dailyDeepWorkTargetHours",
+        "totalTargetFiles",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyLog": {
+      "title": "DailyLog",
+      "description": "Daily check-in log for a single day (1 to 90) of the 3-month challenge.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dayNumber": {
+          "type": "number",
+          "description": "Day index from 1 to 90."
+        },
+        "dateStr": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "noSmartphone": {
+          "type": "boolean"
+        },
+        "deepWorkHours": {
+          "type": "number"
+        },
+        "eyeRest4515": {
+          "type": "boolean"
+        },
+        "eyeRestSessions": {
+          "type": "number"
+        },
+        "breakfastBeforeCoffee": {
+          "type": "boolean"
+        },
+        "surahBaqarah": {
+          "type": "boolean"
+        },
+        "walkingExercise": {
+          "type": "boolean"
+        },
+        "prayersAdhkar": {
+          "type": "boolean"
+        },
+        "readingWriting": {
+          "type": "boolean"
+        },
+        "noImpulseSpending": {
+          "type": "boolean"
+        },
+        "journalNote": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "completedCustomHabitIds": {
+          "type": "array",
+          "description": "IDs of custom habits completed on this day (max 30)."
+        },
+        "quranHizbCount": {
+          "type": "number",
+          "description": "Number of Quran Hizbs read on this day (0 to 10; target 2/day = 180 in 90 days)."
+        },
+        "completedPrayers": {
+          "type": "array",
+          "description": "Completed daily prayers and morning/evening adhkar keys (max 7)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "dayNumber",
+        "dateStr",
+        "noSmartphone",
+        "deepWorkHours",
+        "eyeRest4515",
+        "eyeRestSessions",
+        "breakfastBeforeCoffee",
+        "surahBaqarah",
+        "walkingExercise",
+        "prayersAdhkar",
+        "readingWriting",
+        "noImpulseSpending",
+        "journalNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HabitItem": {
+      "title": "HabitItem",
+      "description": "Custom daily habit or user-edited override for a built-in challenge habit.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "builtInKey": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Empty string for custom habits, or one of the 8 built-in habit keys."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "application": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Optional emoji representing the habit category."
+        },
+        "orderIndex": {
+          "type": "number"
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "builtInKey",
+        "title",
+        "application",
+        "orderIndex",
+        "archived",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WeeklyReview": {
+      "title": "WeeklyReview",
+      "description": "Weekly reflection and adjustment note for weeks 1 to 13 of the 90-day challenge.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "weekNumber": {
+          "type": "number",
+          "description": "Week index from 1 to 13."
+        },
+        "biggestWin": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "mainObstacle": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "nextWeekAdjustment": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "weekNumber",
+        "biggestWin",
+        "mainObstacle",
+        "nextWeekAdjustment",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PendingFile": {
+      "title": "PendingFile",
+      "description": "An accumulated project or file tracked under the Single-Tasking rule.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "enum": ["queued", "active", "completed"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "fiveMinStarted": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "category",
+        "status",
+        "notes",
+        "fiveMinStarted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Bill": {
+      "title": "Bill",
+      "description": "Accumulated or scheduled bill tracked in Moroccan Dirhams (MAD) across months 1 to 3.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "amountMad": {
+          "type": "number"
+        },
+        "targetMonth": {
+          "type": "number",
+          "enum": [1, 2, 3]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "paid"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "amountMad",
+        "targetMonth",
+        "status",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MicroFinanceEntry": {
+      "title": "MicroFinanceEntry",
+      "description": "Daily micro-expense or avoided impulse purchase converted into savings (MAD).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "amountMad": {
+          "type": "number"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["saved", "spent"]
+        },
+        "dateStr": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "amountMad",
+        "kind",
+        "dateStr",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserChallengeProfile" },
+      "description": "Owner-only challenge configuration document."
+    },
+    "/users/{userId}/dailyLogs/{dayId}": {
+      "schema": { "$ref": "#/entities/DailyLog" },
+      "description": "Owner-only daily challenge habit and deep work logs (days 1 to 90)."
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/HabitItem" },
+      "description": "Owner-only custom habits and edited overrides for built-in challenge habits."
+    },
+    "/users/{userId}/weeklyReviews/{weekId}": {
+      "schema": { "$ref": "#/entities/WeeklyReview" },
+      "description": "Owner-only weekly review reflections for weeks 1 to 13."
+    },
+    "/users/{userId}/pendingFiles/{fileId}": {
+      "schema": { "$ref": "#/entities/PendingFile" },
+      "description": "Owner-only accumulated files and projects tracked under single-tasking."
+    },
+    "/users/{userId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/Bill" },
+      "description": "Owner-only accumulated bills distributed over the 3-month challenge."
+    },
+    "/users/{userId}/microEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/MicroFinanceEntry" },
+      "description": "Owner-only micro-expenses and avoided-impulse savings entries."
+    }
+  }
+}

@@ -1,0 +1,470 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserChallengeProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'startDate', 'dailyDeepWorkTargetHours',
+          'totalTargetFiles', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'startDate', 'dailyDeepWorkTargetHours',
+          'totalTargetFiles', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isValidDateStr(data.startDate)
+        && data.dailyDeepWorkTargetHours is number
+        && data.dailyDeepWorkTargetHours >= 1
+        && data.dailyDeepWorkTargetHours <= 12
+        && data.totalTargetFiles is number
+        && data.totalTargetFiles >= 1
+        && data.totalTargetFiles <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyLog(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'dayNumber', 'dateStr', 'noSmartphone',
+          'deepWorkHours', 'eyeRest4515', 'eyeRestSessions',
+          'breakfastBeforeCoffee', 'surahBaqarah', 'walkingExercise',
+          'prayersAdhkar', 'readingWriting', 'noImpulseSpending',
+          'journalNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'dayNumber', 'dateStr', 'noSmartphone',
+          'deepWorkHours', 'eyeRest4515', 'eyeRestSessions',
+          'breakfastBeforeCoffee', 'surahBaqarah', 'walkingExercise',
+          'prayersAdhkar', 'readingWriting', 'noImpulseSpending',
+          'journalNote', 'completedCustomHabitIds', 'quranHizbCount',
+          'completedPrayers', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.dayNumber is number
+        && data.dayNumber >= 1
+        && data.dayNumber <= 90
+        && isValidDateStr(data.dateStr)
+        && data.noSmartphone is bool
+        && data.deepWorkHours is number
+        && data.deepWorkHours >= 0
+        && data.deepWorkHours <= 16
+        && data.eyeRest4515 is bool
+        && data.eyeRestSessions is number
+        && data.eyeRestSessions >= 0
+        && data.eyeRestSessions <= 20
+        && data.breakfastBeforeCoffee is bool
+        && data.surahBaqarah is bool
+        && data.walkingExercise is bool
+        && data.prayersAdhkar is bool
+        && data.readingWriting is bool
+        && data.noImpulseSpending is bool
+        && data.journalNote is string
+        && data.journalNote.size() <= 1000
+        && (!('completedCustomHabitIds' in data) || (
+          data.completedCustomHabitIds is list
+          && data.completedCustomHabitIds.size() <= 30
+          && (data.completedCustomHabitIds.size() == 0 || data.completedCustomHabitIds[0] is string)
+        ))
+        && (!('quranHizbCount' in data) || (
+          data.quranHizbCount is number
+          && data.quranHizbCount >= 0
+          && data.quranHizbCount <= 10
+        ))
+        && (!('completedPrayers' in data) || (
+          data.completedPrayers is list
+          && data.completedPrayers.size() <= 7
+          && data.completedPrayers.hasOnly([
+            'fajr', 'dhuhr', 'asr', 'maghrib', 'isha', 'morningAdhkar', 'eveningAdhkar'
+          ])
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWeeklyReview(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'weekNumber', 'biggestWin', 'mainObstacle',
+          'nextWeekAdjustment', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'weekNumber', 'biggestWin', 'mainObstacle',
+          'nextWeekAdjustment', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.weekNumber is number
+        && data.weekNumber >= 1
+        && data.weekNumber <= 13
+        && data.biggestWin is string
+        && data.biggestWin.size() <= 600
+        && data.mainObstacle is string
+        && data.mainObstacle.size() <= 600
+        && data.nextWeekAdjustment is string
+        && data.nextWeekAdjustment.size() <= 600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHabitItem(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'builtInKey', 'title', 'application',
+          'orderIndex', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'builtInKey', 'title', 'application',
+          'icon', 'orderIndex', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.builtInKey is string
+        && data.builtInKey.size() <= 40
+        && data.builtInKey in [
+          '', 'noSmartphone', 'eyeRest4515', 'breakfastBeforeCoffee',
+          'surahBaqarah', 'walkingExercise', 'readingWriting',
+          'prayersAdhkar', 'noImpulseSpending'
+        ]
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.application is string
+        && data.application.size() <= 300
+        && (!('icon' in data) || (data.icon is string && data.icon.size() <= 16))
+        && data.orderIndex is number
+        && data.orderIndex >= 0
+        && data.orderIndex <= 100
+        && data.archived is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPendingFile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'category', 'status',
+          'notes', 'fiveMinStarted', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'category', 'status',
+          'notes', 'fiveMinStarted', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.category is string
+        && data.category.size() <= 60
+        && data.status is string
+        && data.status in ['queued', 'active', 'completed']
+        && data.notes is string
+        && data.notes.size() <= 500
+        && data.fiveMinStarted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBill(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'amountMad', 'targetMonth',
+          'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'amountMad', 'targetMonth',
+          'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.amountMad is number
+        && data.amountMad >= 0
+        && data.amountMad <= 1000000
+        && data.targetMonth is number
+        && data.targetMonth in [1, 2, 3]
+        && data.status is string
+        && data.status in ['pending', 'paid']
+        && data.notes is string
+        && data.notes.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMicroEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'amountMad', 'kind',
+          'dateStr', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'amountMad', 'kind',
+          'dateStr', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.amountMad is number
+        && data.amountMad >= 0
+        && data.amountMad <= 100000
+        && data.kind is string
+        && data.kind in ['saved', 'spent']
+        && isValidDateStr(data.dateStr)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserChallengeProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserChallengeProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'startDate', 'dailyDeepWorkTargetHours', 'totalTargetFiles', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- Subcollection: /users/{userId}/dailyLogs/{dayId} ---
+      match /dailyLogs/{dayId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(dayId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(dayId)
+          && isValidDailyLog(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(dayId)
+          && isValidDailyLog(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().dayNumber == existing().dayNumber
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'dateStr', 'noSmartphone', 'deepWorkHours', 'eyeRest4515',
+              'eyeRestSessions', 'breakfastBeforeCoffee', 'surahBaqarah',
+              'walkingExercise', 'prayersAdhkar', 'readingWriting',
+              'noImpulseSpending', 'journalNote', 'completedCustomHabitIds',
+              'quranHizbCount', 'completedPrayers', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(dayId);
+      }
+
+      // --- Subcollection: /users/{userId}/weeklyReviews/{weekId} ---
+      match /weeklyReviews/{weekId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(weekId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(weekId)
+          && isValidWeeklyReview(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(weekId)
+          && isValidWeeklyReview(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().weekNumber == existing().weekNumber
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'biggestWin', 'mainObstacle', 'nextWeekAdjustment', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(weekId);
+      }
+
+      // --- Subcollection: /users/{userId}/habits/{habitId} ---
+      match /habits/{habitId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(habitId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(habitId)
+          && isValidHabitItem(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(habitId)
+          && isValidHabitItem(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().builtInKey == existing().builtInKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'application', 'icon', 'orderIndex', 'archived', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(habitId);
+      }
+
+      // --- Subcollection: /users/{userId}/pendingFiles/{fileId} ---
+      match /pendingFiles/{fileId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(fileId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(fileId)
+          && isValidPendingFile(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(fileId)
+          && isValidPendingFile(incoming(), userId)
+          && existing().status != 'completed'
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fiveMinStarted', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'notes', 'updatedAt']))
+          );
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(fileId);
+      }
+
+      // --- Subcollection: /users/{userId}/bills/{billId} ---
+      match /bills/{billId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(billId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(billId)
+          && isValidBill(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(billId)
+          && isValidBill(incoming(), userId)
+          && existing().status != 'paid'
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && (
+            (incoming().status == 'paid' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            (incoming().status == 'pending' && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amountMad', 'targetMonth', 'notes', 'updatedAt']))
+          );
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(billId);
+      }
+
+      // --- Subcollection: /users/{userId}/microEntries/{entryId} ---
+      match /microEntries/{entryId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(entryId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isValidMicroEntry(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isValidMicroEntry(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amountMad', 'kind', 'dateStr', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(entryId);
+      }
+    }
+  }
+}
