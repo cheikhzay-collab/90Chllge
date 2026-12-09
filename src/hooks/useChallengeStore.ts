@@ -16,6 +16,15 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  exportDatabaseToJsonFile,
+  getPhoneStorageInfo,
+  loadSnapshotFromPhoneDb,
+  LocalDatabaseSnapshot,
+  parseAndValidateBackupJson,
+  PhoneStorageInfo,
+  saveSnapshotToPhoneDb,
+} from '../lib/localDb';
+import {
   addDaysToIso,
   Bill,
   BillStatus,
@@ -199,8 +208,46 @@ export function useChallengeStore() {
   const [bills, setBills] = useState<Bill[]>(initialLocal.bills);
   const [microEntries, setMicroEntries] = useState<MicroFinanceEntry[]>(initialLocal.microEntries);
   const [profileExistsInCloud, setProfileExistsInCloud] = useState(false);
+  const [phoneDbInfo, setPhoneDbInfo] = useState<PhoneStorageInfo>({
+    supported: typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined',
+    ready: false,
+    persisted: false,
+    usageBytes: 0,
+    quotaBytes: 0,
+  });
 
   const profileEnsuredRef = useRef(false);
+  const localDbHydratedRef = useRef(false);
+
+  // Hydrate structured on-phone IndexedDB database and request persistent device storage
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const [idbSnap, storageInfo] = await Promise.all([
+        loadSnapshotFromPhoneDb(),
+        getPhoneStorageInfo(),
+      ]);
+      if (!active) return;
+      setPhoneDbInfo(storageInfo);
+
+      if (idbSnap && !auth.currentUser) {
+        setProfile(idbSnap.profile);
+        setDailyLogs(idbSnap.dailyLogs);
+        setHabitOverrides(idbSnap.habitOverrides);
+        setWeeklyReviews(idbSnap.weeklyReviews);
+        setFiles(idbSnap.files);
+        setBills(idbSnap.bills);
+        setMicroEntries(idbSnap.microEntries);
+      } else if (!idbSnap) {
+        // First-time migration from localStorage / starter data into phone IndexedDB
+        await saveSnapshotToPhoneDb(initialLocal);
+      }
+      localDbHydratedRef.current = true;
+    })();
+    return () => {
+      active = false;
+    };
+  }, [initialLocal]);
 
   // Track Firebase Auth state
   useEffect(() => {
@@ -210,35 +257,40 @@ export function useChallengeStore() {
       profileEnsuredRef.current = false;
       if (!firebaseUser) {
         setProfileExistsInCloud(false);
-        const localData = loadLocalSnapshot();
-        setProfile(localData.profile);
-        setDailyLogs(localData.dailyLogs);
-        setHabitOverrides(localData.habitOverrides);
-        setWeeklyReviews(localData.weeklyReviews);
-        setFiles(localData.files);
-        setBills(localData.bills);
-        setMicroEntries(localData.microEntries);
+        void (async () => {
+          const idbSnap = await loadSnapshotFromPhoneDb();
+          const localData = idbSnap ?? loadLocalSnapshot();
+          setProfile(localData.profile);
+          setDailyLogs(localData.dailyLogs);
+          setHabitOverrides(localData.habitOverrides);
+          setWeeklyReviews(localData.weeklyReviews);
+          setFiles(localData.files);
+          setBills(localData.bills);
+          setMicroEntries(localData.microEntries);
+          localDbHydratedRef.current = true;
+        })();
       }
     });
     return unsubscribe;
   }, []);
 
-  // Persist locally whenever not signed in
+  // Persist atomically to on-phone IndexedDB (+ instant-boot localStorage mirror) when in local mode
   useEffect(() => {
-    if (!authReady || user) return;
+    if (!authReady || user || !localDbHydratedRef.current) return;
+    const snapshot: LocalDatabaseSnapshot = {
+      profile,
+      dailyLogs,
+      habitOverrides,
+      weeklyReviews,
+      files,
+      bills,
+      microEntries,
+    };
+    void saveSnapshotToPhoneDb(snapshot);
     try {
-      const snapshot: LocalSnapshot = {
-        profile,
-        dailyLogs,
-        habitOverrides,
-        weeklyReviews,
-        files,
-        bills,
-        microEntries,
-      };
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(snapshot));
     } catch {
-      // Ignore storage quota errors
+      // Ignore localStorage quota errors; IndexedDB holds full capacity
     }
   }, [authReady, user, profile, dailyLogs, habitOverrides, weeklyReviews, files, bills, microEntries]);
 
@@ -898,9 +950,10 @@ export function useChallengeStore() {
         id: dayId,
         ownerId: currentOwner,
         dayNumber: safeDay,
-        dateStr: SCHEMA_LIMITS.DATE_PATTERN.test(patch.dateStr ?? base.dateStr)
-          ? (patch.dateStr ?? base.dateStr)
-          : addDaysToIso(profile.startDate, safeDay - 1),
+        dateStr:
+          patch.dateStr && SCHEMA_LIMITS.DATE_PATTERN.test(patch.dateStr)
+            ? patch.dateStr
+            : addDaysToIso(profile.startDate, safeDay - 1),
         deepWorkHours: clampNum(
           Number((patch.deepWorkHours ?? base.deepWorkHours).toFixed(2)),
           0,
@@ -1364,12 +1417,172 @@ export function useChallengeStore() {
     };
   }, [dailyLogs, habits, files, bills, microEntries]);
 
+  const exportPhoneDatabase = useCallback(() => {
+    exportDatabaseToJsonFile({
+      profile,
+      dailyLogs,
+      habitOverrides,
+      weeklyReviews,
+      files,
+      bills,
+      microEntries,
+    });
+  }, [profile, dailyLogs, habitOverrides, weeklyReviews, files, bills, microEntries]);
+
+  const importPhoneDatabase = useCallback(
+    async (rawJson: string): Promise<{ ok: boolean; message: string }> => {
+      const validated = parseAndValidateBackupJson(rawJson);
+      if (!validated) {
+        return {
+          ok: false,
+          message: 'تعذر قراءة الملف — تأكد من أنه نسخة احتياطية صالحة بصيغة JSON من هذا التطبيق.',
+        };
+      }
+
+      if (!uid) {
+        localDbHydratedRef.current = true;
+        setProfile(validated.profile);
+        setDailyLogs(validated.dailyLogs);
+        setHabitOverrides(validated.habitOverrides);
+        setWeeklyReviews(validated.weeklyReviews);
+        setFiles(validated.files);
+        setBills(validated.bills);
+        setMicroEntries(validated.microEntries);
+        await saveSnapshotToPhoneDb(validated);
+        try {
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(validated));
+        } catch {
+          // ignore
+        }
+        return {
+          ok: true,
+          message: 'تمت استعادة قاعدة البيانات على هاتفك بنجاح.',
+        };
+      }
+
+      // When signed in, also sync imported backup cleanly into Firestore
+      await ensureCloudProfile(uid, validated.profile.startDate);
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'users', uid),
+        {
+          ownerId: uid,
+          startDate: validated.profile.startDate,
+          dailyDeepWorkTargetHours: validated.profile.dailyDeepWorkTargetHours,
+          totalTargetFiles: validated.profile.totalTargetFiles,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      for (const log of Object.values(validated.dailyLogs)) {
+        batch.set(doc(db, `users/${uid}/dailyLogs`, log.id), {
+          ownerId: uid,
+          dayNumber: log.dayNumber,
+          dateStr: log.dateStr,
+          noSmartphone: log.noSmartphone,
+          deepWorkHours: log.deepWorkHours,
+          eyeRest4515: log.eyeRest4515,
+          eyeRestSessions: log.eyeRestSessions,
+          breakfastBeforeCoffee: log.breakfastBeforeCoffee,
+          surahBaqarah: log.surahBaqarah,
+          walkingExercise: log.walkingExercise,
+          prayersAdhkar: log.prayersAdhkar,
+          readingWriting: log.readingWriting,
+          noImpulseSpending: log.noImpulseSpending,
+          journalNote: log.journalNote,
+          completedCustomHabitIds: log.completedCustomHabitIds,
+          quranHizbCount: log.quranHizbCount,
+          completedPrayers: log.completedPrayers,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      for (const h of validated.habitOverrides) {
+        batch.set(doc(db, `users/${uid}/habits`, h.id), {
+          ownerId: uid,
+          builtInKey: h.builtInKey,
+          title: h.title,
+          application: h.application,
+          icon: h.icon ?? '',
+          orderIndex: h.orderIndex,
+          archived: h.archived,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      for (const r of Object.values(validated.weeklyReviews)) {
+        batch.set(doc(db, `users/${uid}/weeklyReviews`, r.id), {
+          ownerId: uid,
+          weekNumber: r.weekNumber,
+          biggestWin: r.biggestWin,
+          mainObstacle: r.mainObstacle,
+          nextWeekAdjustment: r.nextWeekAdjustment,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      for (const f of validated.files) {
+        batch.set(doc(db, `users/${uid}/pendingFiles`, f.id), {
+          ownerId: uid,
+          title: f.title,
+          category: f.category,
+          status: f.status,
+          notes: f.notes,
+          fiveMinStarted: f.fiveMinStarted,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      for (const b of validated.bills) {
+        batch.set(doc(db, `users/${uid}/bills`, b.id), {
+          ownerId: uid,
+          title: b.title,
+          amountMad: b.amountMad,
+          targetMonth: b.targetMonth,
+          status: b.status,
+          notes: b.notes,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      for (const m of validated.microEntries) {
+        batch.set(doc(db, `users/${uid}/microEntries`, m.id), {
+          ownerId: uid,
+          title: m.title,
+          amountMad: m.amountMad,
+          kind: m.kind,
+          dateStr: m.dateStr,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      try {
+        await batch.commit();
+        return {
+          ok: true,
+          message: 'تمت استعادة النسخة الاحتياطية ومزامنتها بنجاح.',
+        };
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
+      }
+    },
+    [uid, ensureCloudProfile]
+  );
+
   return {
     user,
     authReady,
     cloudLoading,
     syncError,
     profileExistsInCloud,
+    phoneDbInfo,
     profile,
     dailyLogs,
     habits,
@@ -1397,5 +1610,7 @@ export function useChallengeStore() {
     addMicroEntry,
     deleteMicroEntry,
     importStarterToCloud,
+    exportPhoneDatabase,
+    importPhoneDatabase,
   };
 }

@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
+  Calendar,
   CalendarCheck2,
   Cloud,
   CloudOff,
   Compass,
+  Database,
   Download,
   FolderKanban,
   LogIn,
@@ -14,11 +16,13 @@ import {
   Sun,
   Sunset,
   Timer,
+  Upload,
   UserCircle2,
   Wallet,
   X,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { EveningAccountabilityModal } from './components/EveningAccountabilityModal';
 import { FilesView } from './components/FilesView';
 import { FinanceView } from './components/FinanceView';
 import { FocusTimer4515 } from './components/FocusTimer4515';
@@ -27,9 +31,15 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { SosModal } from './components/SosModal';
 import { TodayView } from './components/TodayView';
 import { createEmptyDayLog, useChallengeStore } from './hooks/useChallengeStore';
+import { evaluateCommitmentMonitor, sendAppNotification } from './lib/commitmentMonitor';
 import { exportChallengeToCsv } from './lib/exportCsv';
 import { signInWithGoogle, signOutAccount } from './lib/firebase';
-import { TabId, ThemeMode } from './types/challenge';
+import {
+  formatIsoDate,
+  getChallengeDateStatus,
+  TabId,
+  ThemeMode,
+} from './types/challenge';
 
 const NAV_ITEMS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'today', label: 'اليوم', icon: CalendarCheck2 },
@@ -43,6 +53,9 @@ interface ReminderPrefs {
   enabled: boolean;
   breakfastTime: string;
   eveningTime: string;
+  postIshaEnabled: boolean;
+  postIshaTime: string;
+  middayCheckEnabled: boolean;
 }
 
 const REMINDER_STORAGE_KEY = 'challenge_90_reminders_v1';
@@ -50,34 +63,52 @@ const REMINDER_STORAGE_KEY = 'challenge_90_reminders_v1';
 function loadReminderPrefs(): ReminderPrefs {
   try {
     const raw = localStorage.getItem(REMINDER_STORAGE_KEY);
-    if (!raw) return { enabled: false, breakfastTime: '08:00', eveningTime: '21:00' };
+    if (!raw) {
+      return {
+        enabled: false,
+        breakfastTime: '08:00',
+        eveningTime: '21:15',
+        postIshaEnabled: true,
+        postIshaTime: '21:15',
+        middayCheckEnabled: true,
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<ReminderPrefs>;
+    const legacyEvening =
+      typeof parsed.eveningTime === 'string' ? parsed.eveningTime : '21:15';
     return {
       enabled: Boolean(parsed.enabled),
       breakfastTime: typeof parsed.breakfastTime === 'string' ? parsed.breakfastTime : '08:00',
-      eveningTime: typeof parsed.eveningTime === 'string' ? parsed.eveningTime : '21:00',
+      eveningTime: legacyEvening,
+      postIshaEnabled:
+        typeof parsed.postIshaEnabled === 'boolean' ? parsed.postIshaEnabled : true,
+      postIshaTime:
+        typeof parsed.postIshaTime === 'string' ? parsed.postIshaTime : legacyEvening,
+      middayCheckEnabled:
+        typeof parsed.middayCheckEnabled === 'boolean' ? parsed.middayCheckEnabled : true,
     };
   } catch {
-    return { enabled: false, breakfastTime: '08:00', eveningTime: '21:00' };
+    return {
+      enabled: false,
+      breakfastTime: '08:00',
+      eveningTime: '21:15',
+      postIshaEnabled: true,
+      postIshaTime: '21:15',
+      middayCheckEnabled: true,
+    };
   }
-}
-
-function computeCurrentChallengeDay(startDate: string): number {
-  const parts = startDate.split('-').map(Number);
-  if (parts.length !== 3 || !parts.every(Number.isFinite)) return 1;
-  const start = new Date(parts[0], parts[1] - 1, parts[2]);
-  const today = new Date();
-  const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const diffDays =
-    Math.floor((todayMidnight.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-  return Math.min(90, Math.max(1, diffDays));
 }
 
 function ChallengeAppContent() {
   const store = useChallengeStore();
   const [activeTab, setActiveTab] = useState<TabId>('today');
+  const [todayIso, setTodayIso] = useState<string>(() => formatIsoDate(new Date()));
+  const dateStatus = useMemo(
+    () => getChallengeDateStatus(store.profile.startDate, todayIso),
+    [store.profile.startDate, todayIso]
+  );
   const [selectedDay, setSelectedDay] = useState<number>(() =>
-    computeCurrentChallengeDay(store.profile.startDate)
+    getChallengeDateStatus(store.profile.startDate).calendarDay
   );
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     try {
@@ -93,11 +124,47 @@ function ChallengeAppContent() {
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
   );
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
+  const [accountabilityOpen, setAccountabilityOpen] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
+  const [testNotifFeedback, setTestNotifFeedback] = useState<string | null>(null);
+  const [dbBackupFeedback, setDbBackupFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [importingStarter, setImportingStarter] = useState(false);
   const lastFiredMinuteRef = useRef<string>('');
+  const remindersSectionRef = useRef<HTMLDivElement | null>(null);
+  const dbRestoreInputRef = useRef<HTMLInputElement | null>(null);
+  const lastSyncedStartDateRef = useRef<string>(store.profile.startDate);
+  const lastSyncedTodayIsoRef = useRef<string>(todayIso);
+
+  // Real-time calendar rollover: automatically detect when midnight passes or app returns to foreground
+  useEffect(() => {
+    const checkDateChange = () => {
+      const latestIso = formatIsoDate(new Date());
+      setTodayIso((prev) => (prev === latestIso ? prev : latestIso));
+    };
+    const interval = window.setInterval(checkDateChange, 30000);
+    window.addEventListener('focus', checkDateChange);
+    document.addEventListener('visibilitychange', checkDateChange);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', checkDateChange);
+      document.removeEventListener('visibilitychange', checkDateChange);
+    };
+  }, []);
+
+  // Automatically jump to the matching calendar day when startDate changes OR a new calendar day arrives
+  useEffect(() => {
+    const startChanged = lastSyncedStartDateRef.current !== store.profile.startDate;
+    const dayRolledOver = lastSyncedTodayIsoRef.current !== todayIso;
+    if (startChanged || dayRolledOver) {
+      lastSyncedStartDateRef.current = store.profile.startDate;
+      lastSyncedTodayIsoRef.current = todayIso;
+      setSelectedDay(dateStatus.calendarDay);
+    }
+  }, [store.profile.startDate, todayIso, dateStatus.calendarDay]);
 
   // Sync theme classes cleanly
   useEffect(() => {
@@ -123,12 +190,33 @@ function ChallengeAppContent() {
     }
   }, [reminders]);
 
-  // Lightweight minute-tick local reminder check when reminders are enabled
+  const liveTodayLog = useMemo(() => {
+    const dayNum = dateStatus.calendarDay;
+    return (
+      store.dailyLogs[`day_${dayNum}`] ??
+      createEmptyDayLog(dayNum, store.profile.startDate, store.profile.ownerId)
+    );
+  }, [store.dailyLogs, dateStatus.calendarDay, store.profile.startDate, store.profile.ownerId]);
+
+  const liveTodayAssessment = useMemo(
+    () =>
+      evaluateCommitmentMonitor({
+        selectedDay: dateStatus.calendarDay,
+        currentLog: liveTodayLog,
+        dailyLogs: store.dailyLogs,
+        habits: store.habits,
+        profile: store.profile,
+        kpis: store.kpis,
+        isViewingToday: true,
+      }),
+    [dateStatus.calendarDay, liveTodayLog, store.dailyLogs, store.habits, store.profile, store.kpis]
+  );
+
+  // Digital Commitment Monitor & Post-Isha Accountability notification scheduler
   useEffect(() => {
     if (!reminders.enabled) return;
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
 
-    const timer = window.setInterval(() => {
+    const tickReminders = () => {
       const now = new Date();
       const hh = String(now.getHours()).padStart(2, '0');
       const mm = String(now.getMinutes()).padStart(2, '0');
@@ -138,29 +226,46 @@ function ChallengeAppContent() {
 
       if (currentHHMM === reminders.breakfastTime) {
         lastFiredMinuteRef.current = stamp;
-        try {
-          new Notification('تحدي 90 يوماً — قاعدة الصباح', {
-            body: 'اشرب كوبين من الماء وتناول فطورك الصحي قبل أول قطرة قهوة.',
-            icon: '/pwa-192x192.png',
-          });
-        } catch {
-          // ignore
-        }
-      } else if (currentHHMM === reminders.eveningTime) {
+        void sendAppNotification(
+          'تحدي 90 يوماً — قاعدة الصباح',
+          'اشرب كوبين من الماء وتناول فطورك الصحي قبل أول قطرة قهوة، وأبعد الهاتف عنك.',
+          'challenge-breakfast'
+        );
+      } else if (
+        reminders.middayCheckEnabled &&
+        currentHHMM === '14:30' &&
+        liveTodayAssessment.todayCompositeScore < 40
+      ) {
         lastFiredMinuteRef.current = stamp;
-        try {
-          new Notification('تحدي 90 يوماً — إغلاق اليوم', {
-            body: 'سجّل عاداتك اليومية وأذكار المساء ودوّن ملاحظة يومك قبل النوم.',
-            icon: '/pwa-192x192.png',
-          });
-        } catch {
-          // ignore
+        void sendAppNotification(
+          'المراقب الرقمي — تنبيه التزام منتصف اليوم',
+          `نسبة التزامك حتى الآن ${liveTodayAssessment.todayCompositeScore}% (${liveTodayAssessment.todayHabitsDone} من ${liveTodayAssessment.todayHabitsTotal} عادات). استدرك الآن بعادة واحدة!`,
+          'challenge-midday'
+        );
+      } else if (reminders.postIshaEnabled && currentHHMM === reminders.postIshaTime) {
+        lastFiredMinuteRef.current = stamp;
+        const done = liveTodayAssessment.todayHabitsDone;
+        const total = liveTodayAssessment.todayHabitsTotal;
+        const score = liveTodayAssessment.todayCompositeScore;
+        const body =
+          done < total
+            ? `أنجزت اليوم ${done} من ${total} عادات (${score}%). افتح التطبيق الآن لإتمام محاسبة المساء وتحديد العادات التي التزمت بها.`
+            : `أحسنت! التزامك اليوم ${score}% (${done} من ${total} عادات). أداء رائع — اختم ليلتك براحة بال.`;
+        void sendAppNotification(
+          'المراقب الرقمي — محاسبة المساء بعد العشاء',
+          body,
+          'challenge-post-isha'
+        );
+        if (done < total) {
+          setSelectedDay(dateStatus.calendarDay);
+          setAccountabilityOpen(true);
         }
       }
-    }, 30000);
+    };
 
+    const timer = window.setInterval(tickReminders, 20000);
     return () => window.clearInterval(timer);
-  }, [reminders]);
+  }, [reminders, liveTodayAssessment, dateStatus.calendarDay]);
 
   const currentDayLog = useMemo(
     () =>
@@ -198,8 +303,44 @@ function ChallengeAppContent() {
     const perm = await Notification.requestPermission();
     setNotifStatus(perm);
     if (perm === 'granted') {
-      setReminders((prev) => ({ ...prev, enabled: true }));
+      setReminders((prev) => ({ ...prev, enabled: true, postIshaEnabled: true }));
     }
+  };
+
+  const handleTestNotification = async () => {
+    setTestNotifFeedback(null);
+    if (typeof Notification === 'undefined') {
+      setNotifStatus('unsupported');
+      setTestNotifFeedback('هذا المتصفح لا يدعم إشعارات النظام.');
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm !== 'granted') {
+      perm = await Notification.requestPermission();
+      setNotifStatus(perm);
+    }
+    if (perm !== 'granted') {
+      setTestNotifFeedback('يرجى السماح بالإشعارات من إعدادات المتصفح أولاً.');
+      return;
+    }
+    setReminders((prev) => ({ ...prev, enabled: true, postIshaEnabled: true }));
+    const sent = await sendAppNotification(
+      'المراقب الرقمي — محاسبة المساء بعد العشاء',
+      `التزمت اليوم بـ ${liveTodayAssessment.todayHabitsDone} من ${liveTodayAssessment.todayHabitsTotal} عادات (${liveTodayAssessment.todayCompositeScore}% · ${liveTodayAssessment.verdictBadge}). افتح المحاسبة لتحديث التزامك.`,
+      'challenge-test-notif'
+    );
+    setTestNotifFeedback(
+      sent
+        ? 'تم إرسال تنبيه تجريبي بنجاح! سيصلك نفس الإشعار يومياً بعد العشاء.'
+        : 'تعذر عرض الإشعار داخل نافذة المعاينة، جرّب فتح التطبيق مباشرة في المتصفح أو تثبيته على الهاتف.'
+    );
+  };
+
+  const openReminderSettings = () => {
+    setAccountSheetOpen(true);
+    window.setTimeout(() => {
+      remindersSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
   };
 
   const handleGoogleSignIn = async () => {
@@ -238,6 +379,22 @@ function ChallengeAppContent() {
       microEntries: store.microEntries,
       weeklyReviews: store.weeklyReviews,
     });
+  };
+
+  const handleRestoreJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const result = await store.importPhoneDatabase(text);
+      setDbBackupFeedback({ ok: result.ok, text: result.message });
+    } catch {
+      setDbBackupFeedback({
+        ok: false,
+        text: 'حدث خطأ أثناء قراءة ملف النسخة الاحتياطية.',
+      });
+    }
   };
 
   const showCloudStarterPrompt =
@@ -352,7 +509,9 @@ function ChallengeAppContent() {
             archivedHabits={store.archivedHabits}
             kpis={store.kpis}
             selectedDay={selectedDay}
+            dateStatus={dateStatus}
             onSelectDay={setSelectedDay}
+            onUpdateStartDate={store.updateStartDate}
             onUpsertDailyLog={store.upsertDailyLog}
             onToggleHabitForDay={store.toggleHabitForDay}
             onTogglePrayerForDay={store.togglePrayerForDay}
@@ -360,6 +519,10 @@ function ChallengeAppContent() {
             onUpdateHabit={store.updateHabit}
             onDeleteOrArchiveHabit={store.deleteOrArchiveHabit}
             onRestoreHabit={store.restoreHabit}
+            postIshaTime={reminders.postIshaTime}
+            remindersEnabled={reminders.enabled && reminders.postIshaEnabled}
+            onOpenAccountability={() => setAccountabilityOpen(true)}
+            onOpenReminderSettings={openReminderSettings}
             onOpenSos={() => setSosOpen(true)}
             onNavigateTab={setActiveTab}
           />
@@ -368,6 +531,7 @@ function ChallengeAppContent() {
         {activeTab === 'timer' && (
           <FocusTimer4515
             selectedDay={selectedDay}
+            startDate={store.profile.startDate}
             currentLog={currentDayLog}
             onLogFocusBlock={handleLogFocusBlock}
           />
@@ -468,7 +632,74 @@ function ChallengeAppContent() {
               </button>
             </div>
 
-            {/* Cloud Sync Status & Google Sign-In */}
+            {/* On-Phone Local Database (IndexedDB) */}
+            <div className="rounded-2xl border border-[#C3E3D6] dark:border-[#224A3C] bg-[#F5FBF8] dark:bg-[#111E19] p-4 space-y-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#E6F3EE] dark:bg-[#163228] text-[#0F6B52] dark:text-[#34D399] flex items-center justify-center shrink-0">
+                  <Database className="w-5 h-5" />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <p className="text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
+                    قاعدة البيانات على الهاتف (IndexedDB)
+                  </p>
+                  <p className="text-xs text-[#4E5D55] dark:text-[#9EB0A6] leading-relaxed">
+                    جميع بياناتك محفوظة في قاعدة بيانات منظمة داخل هاتفك وتعمل بدون إنترنت ودون الحاجة لتسجيل الدخول
+                    {store.phoneDbInfo.persisted ? ' · التخزين الدائم محمي.' : '.'}
+                  </p>
+                  <p className="text-[11px] font-mono tabular-nums text-[#0F6B52] dark:text-[#6EE7B7]">
+                    السجلات: {Object.keys(store.dailyLogs).length} يوم · {store.habits.length} عادة ·{' '}
+                    {store.files.length} ملف · {store.bills.length} فاتورة
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    store.exportPhoneDatabase();
+                    setDbBackupFeedback({
+                      ok: true,
+                      text: 'تم تنزيل نسخة قاعدة البيانات الكاملة (.json) على جهازك.',
+                    });
+                  }}
+                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3 text-xs font-semibold text-white hover:bg-[#0C5742] whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>حفظ قاعدة البيانات</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => dbRestoreInputRef.current?.click()}
+                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] bg-white dark:bg-[#161E1B] px-3 text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5 shrink-0" />
+                  <span>استعادة نسخة</span>
+                </button>
+                <input
+                  ref={dbRestoreInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={(e) => void handleRestoreJsonFile(e)}
+                  className="hidden"
+                />
+              </div>
+
+              {dbBackupFeedback && (
+                <p
+                  className={`text-xs leading-relaxed ${
+                    dbBackupFeedback.ok
+                      ? 'text-[#0F6B52] dark:text-[#6EE7B7]'
+                      : 'text-[#B45309] dark:text-[#FBBF24]'
+                  }`}
+                >
+                  {dbBackupFeedback.text}
+                </p>
+              )}
+            </div>
+
+            {/* Optional Cloud Sync via Google */}
             <div className="rounded-2xl bg-[#F6F7F5] dark:bg-[#0E1412] p-4 space-y-3">
               <div className="flex items-start gap-3">
                 {store.user ? (
@@ -478,12 +709,12 @@ function ChallengeAppContent() {
                 )}
                 <div className="space-y-1 min-w-0">
                   <p className="text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
-                    {store.user ? 'المزامنة السحابية مفعلة' : 'الحفظ المحلي على هذا الجهاز'}
+                    {store.user ? 'المزامنة السحابية مفعلة' : 'مزامنة سحابية اختيارية (Google)'}
                   </p>
                   <p className="text-xs text-[#4E5D55] dark:text-[#9EB0A6] leading-relaxed">
                     {store.user
-                      ? `متصل بحساب ${store.user.displayName || store.user.email || 'Google'} — بياناتك مزامنة بين هاتفك وحاسوبك.`
-                      : 'سجّل الدخول بحساب Google لمزامنة تقدمك في تحدي الـ 90 يوماً عبر جميع أجهزتك.'}
+                      ? `متصل بحساب ${store.user.displayName || store.user.email || 'Google'} — بياناتك محفوظة على الهاتف ومزامنة سحابياً.`
+                      : 'قاعدة بيانات الهاتف تعمل تلقائياً بدون حساب، ويمكنك ربط Google اختيارياً للمزامنة مع جهاز آخر.'}
                   </p>
                 </div>
               </div>
@@ -513,6 +744,26 @@ function ChallengeAppContent() {
                   <span>{authBusy ? 'جارٍ الاتصال...' : 'المزامنة بحساب Google'}</span>
                 </button>
               )}
+            </div>
+
+            {/* Challenge Start Date Setting */}
+            <div className="rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] p-4 flex items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <p className="text-sm font-semibold text-[#16201B] dark:text-[#EDF2EE] inline-flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4 text-[#0F6B52] dark:text-[#2EB88A] shrink-0" />
+                  <span>تاريخ بداية التحدي</span>
+                </p>
+                <p className="text-xs text-[#6C7A72] dark:text-[#8CA095]">
+                  يُحسب اليوم الحالي والتواريخ تلقائياً انطلاقاً من هذا التاريخ
+                </p>
+              </div>
+              <input
+                type="date"
+                value={store.profile.startDate}
+                onChange={(e) => void store.updateStartDate(e.target.value)}
+                aria-label="تاريخ بداية التحدي"
+                className="min-h-[42px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs sm:text-sm font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE] focus:outline-none focus:border-[#0F6B52] shrink-0"
+              />
             </div>
 
             {/* 3-Mode Eye-Comfort Theme Selector */}
@@ -565,15 +816,18 @@ function ChallengeAppContent() {
               </div>
             </div>
 
-            {/* Smart Local Reminders */}
-            <div className="rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] p-4 space-y-3">
+            {/* Smart Local Reminders & Post-Isha Digital Monitor Accountability */}
+            <div
+              ref={remindersSectionRef}
+              className="rounded-2xl border border-[#C3E3D6] dark:border-[#224A3C] bg-[#F7FBF9] dark:bg-[#111D18] p-4 space-y-4"
+            >
               <div className="flex items-center justify-between gap-3">
                 <div className="space-y-0.5">
-                  <p className="text-sm font-semibold text-[#16201B] dark:text-[#EDF2EE]">
-                    التنبيهات والتذكيرات اليومية
+                  <p className="text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
+                    تنبيهات المراقب الرقمي والمحاسبة
                   </p>
-                  <p className="text-xs text-[#6C7A72] dark:text-[#8CA095]">
-                    تنبيه الفطور قبل القهوة، راحة 45/15، وإغلاق اليوم
+                  <p className="text-xs text-[#4E5D55] dark:text-[#9EB0A6]">
+                    إشعارات (Notification) لمتابعة التزامك وتذكيرك بمحاسبة المساء بعد العشاء
                   </p>
                 </div>
                 <button
@@ -582,25 +836,63 @@ function ChallengeAppContent() {
                   className={`min-h-[42px] inline-flex items-center gap-1.5 px-3.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     reminders.enabled
                       ? 'bg-[#0F6B52] text-white'
-                      : 'bg-[#EEF1EC] dark:bg-[#23302B] text-[#16201B] dark:text-[#EDF2EE]'
+                      : 'bg-white dark:bg-[#23302B] border border-[#D4DCD6] dark:border-[#2C3A34] text-[#16201B] dark:text-[#EDF2EE]'
                   }`}
                 >
                   {reminders.enabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
-                  <span>{reminders.enabled ? 'مفعّلة' : 'تفعيل'}</span>
+                  <span>{reminders.enabled ? 'مفعّلة' : 'تفعيل الإشعارات'}</span>
                 </button>
               </div>
 
               {notifStatus === 'denied' && (
                 <p className="text-xs text-[#B45309] dark:text-[#FBBF24]">
-                  تم رفض إذن الإشعارات في المتصفح — يمكنك السماح به من إعدادات الموقع.
+                  تم رفض إذن الإشعارات في المتصفح — يمكنك السماح به من إعدادات الموقع ليصلك تنبيه العشاء.
                 </p>
               )}
 
-              {reminders.enabled && (
+              {/* Dedicated Post-Isha Accountability Setting (always visible so user can configure time immediately) */}
+              <div className="rounded-xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-3.5 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <p className="text-xs sm:text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
+                      تنبيه المحاسبة المسائية بعد صلاة العشاء
+                    </p>
+                    <p className="text-[11px] sm:text-xs text-[#6C7A72] dark:text-[#8CA095] leading-relaxed">
+                      ينبهك التطبيق بإشعار يومي لتملأ عدد العادات التي التزمت بها ويقيّم المراقب الرقمي يومك.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={reminders.postIshaEnabled}
+                    onChange={(e) =>
+                      setReminders((prev) => ({ ...prev, postIshaEnabled: e.target.checked }))
+                    }
+                    aria-label="تفعيل تنبيه المحاسبة بعد العشاء"
+                    className="mt-1 h-5 w-5 accent-[#0F6B52] shrink-0 cursor-pointer"
+                  />
+                </div>
+
                 <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#EEF1EC] dark:border-[#23302B]">
                   <label className="space-y-1">
-                    <span className="block text-xs text-[#6C7A72] dark:text-[#8CA095]">
-                      تذكير الفطور
+                    <span className="block text-[11px] font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
+                      وقت المحاسبة بعد العشاء
+                    </span>
+                    <input
+                      type="time"
+                      value={reminders.postIshaTime}
+                      onChange={(e) =>
+                        setReminders((prev) => ({
+                          ...prev,
+                          postIshaTime: e.target.value,
+                          eveningTime: e.target.value,
+                        }))
+                      }
+                      className="w-full min-h-[42px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-sm font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="block text-[11px] font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
+                      تذكير الفطور قبل القهوة
                     </span>
                     <input
                       type="time"
@@ -608,23 +900,49 @@ function ChallengeAppContent() {
                       onChange={(e) =>
                         setReminders((prev) => ({ ...prev, breakfastTime: e.target.value }))
                       }
-                      className="w-full min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-sm font-mono tabular-nums"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="block text-xs text-[#6C7A72] dark:text-[#8CA095]">
-                      تسجيل المساء
-                    </span>
-                    <input
-                      type="time"
-                      value={reminders.eveningTime}
-                      onChange={(e) =>
-                        setReminders((prev) => ({ ...prev, eveningTime: e.target.value }))
-                      }
-                      className="w-full min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-sm font-mono tabular-nums"
+                      className="w-full min-h-[42px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-sm font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
                     />
                   </label>
                 </div>
+
+                <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#EEF1EC] dark:border-[#23302B] text-xs text-[#4E5D55] dark:text-[#9EB0A6] cursor-pointer">
+                  <span>تنبيه المراقب الرقمي منتصف اليوم (14:30) عند تراجع الالتزام</span>
+                  <input
+                    type="checkbox"
+                    checked={reminders.middayCheckEnabled}
+                    onChange={(e) =>
+                      setReminders((prev) => ({ ...prev, middayCheckEnabled: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-[#0F6B52] shrink-0"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleTestNotification()}
+                  className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3.5 text-xs font-semibold text-white hover:bg-[#0C5742] whitespace-nowrap"
+                >
+                  <Bell className="w-3.5 h-3.5 shrink-0" />
+                  <span>تجربة إشعار المحاسبة الآن</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountSheetOpen(false);
+                    setAccountabilityOpen(true);
+                  }}
+                  className="min-h-[42px] px-3.5 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] bg-white dark:bg-[#161E1B] text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] whitespace-nowrap"
+                >
+                  فتح المحاسبة الآن
+                </button>
+              </div>
+
+              {testNotifFeedback && (
+                <p className="text-xs text-[#0F6B52] dark:text-[#6EE7B7] leading-relaxed">
+                  {testNotifFeedback}
+                </p>
               )}
             </div>
 
@@ -663,6 +981,20 @@ function ChallengeAppContent() {
           </div>
         </div>
       )}
+
+      {/* Post-Isha Evening Accountability Modal */}
+      <EveningAccountabilityModal
+        open={accountabilityOpen}
+        selectedDay={selectedDay}
+        profile={store.profile}
+        currentLog={currentDayLog}
+        dailyLogs={store.dailyLogs}
+        habits={store.habits}
+        kpis={store.kpis}
+        onClose={() => setAccountabilityOpen(false)}
+        onToggleHabit={store.toggleHabitForDay}
+        onFinishCheckIn={() => setAccountabilityOpen(false)}
+      />
 
       {/* SOS Anti-Temptation Emergency Sheet */}
       <SosModal

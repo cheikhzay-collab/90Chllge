@@ -4,6 +4,7 @@ import { DailyLog, PrayerKey, SCHEMA_LIMITS } from '../types/challenge';
 
 interface SpiritualTrackerCardProps {
   selectedDay: number;
+  selectedDateLabel?: string;
   currentLog: DailyLog;
   totalQuranHizbs: number;
   onTogglePrayer: (dayNumber: number, prayer: PrayerKey) => Promise<void>;
@@ -22,6 +23,7 @@ const PRAYER_ITEMS: { key: PrayerKey; label: string }[] = [
 
 export const SpiritualTrackerCard: React.FC<SpiritualTrackerCardProps> = ({
   selectedDay,
+  selectedDateLabel,
   currentLog,
   totalQuranHizbs,
   onTogglePrayer,
@@ -41,13 +43,14 @@ export const SpiritualTrackerCard: React.FC<SpiritualTrackerCardProps> = ({
     <div className="rounded-3xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-5 space-y-5">
       {/* Header */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <BookOpen className="w-4 h-4 text-[#0F6B52] dark:text-[#2EB88A] shrink-0" />
-          <h2 className="text-base font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
+          <h2 className="text-base font-bold font-display text-[#16201B] dark:text-[#EDF2EE] truncate">
             الصلوات الخمس والختمة — اليوم {selectedDay}
+            {selectedDateLabel ? ` (${selectedDateLabel})` : ''}
           </h2>
         </div>
-        <span className="text-xs font-mono tabular-nums font-semibold text-[#0F6B52] dark:text-[#2EB88A]">
+        <span className="text-xs font-mono tabular-nums font-semibold text-[#0F6B52] dark:text-[#2EB88A] shrink-0">
           {completedPrayers.length}/7
         </span>
       </div>

@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
-import {
-  HABIT_EMOJI_CHOICES,
-  inferHabitEmoji,
-  resolveHabitEmoji,
-} from '../data/challengeBlueprint';
 import { HabitItem, SCHEMA_LIMITS } from '../types/challenge';
+import {
+  HABIT_ICON_LIST,
+  HabitIconBadge,
+  HabitIconId,
+  inferHabitIconId,
+  resolveHabitIconId,
+} from './HabitIcon';
 
 interface HabitEditorModalProps {
   open: boolean;
@@ -29,7 +31,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
 }) => {
   const [title, setTitle] = useState('');
   const [application, setApplication] = useState('');
-  const [icon, setIcon] = useState<string>('🎯');
+  const [icon, setIcon] = useState<HabitIconId>('target');
   const [iconManuallyPicked, setIconManuallyPicked] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -38,12 +40,12 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
     if (editingHabit) {
       setTitle(editingHabit.title);
       setApplication(editingHabit.application);
-      setIcon(resolveHabitEmoji(editingHabit));
+      setIcon(resolveHabitIconId(editingHabit));
       setIconManuallyPicked(true);
     } else {
       setTitle('');
       setApplication('');
-      setIcon('🎯');
+      setIcon('target');
       setIconManuallyPicked(false);
     }
     setSaving(false);
@@ -52,18 +54,19 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
   if (!open) return null;
 
   const isCustom = !editingHabit || editingHabit.builtInKey === '';
+  const selectedMeta = HABIT_ICON_LIST.find((item) => item.id === icon);
 
   const handleTitleChange = (nextTitle: string) => {
     setTitle(nextTitle);
     if (!iconManuallyPicked) {
-      setIcon(nextTitle.trim() ? inferHabitEmoji(nextTitle, application) : '🎯');
+      setIcon(nextTitle.trim() ? inferHabitIconId(nextTitle, application) : 'target');
     }
   };
 
   const handleApplicationChange = (nextApp: string) => {
     setApplication(nextApp);
     if (!iconManuallyPicked && (title.trim() || nextApp.trim())) {
-      setIcon(inferHabitEmoji(title, nextApp));
+      setIcon(inferHabitIconId(title, nextApp));
     }
   };
 
@@ -103,16 +106,18 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
         <div className="sm:hidden w-10 h-1.5 bg-[#D4DCD6] dark:bg-[#31403A] rounded-full mx-auto -mt-2" />
 
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              aria-hidden="true"
-              className="w-10 h-10 rounded-2xl bg-[#F2F5F2] dark:bg-[#1D2824] flex items-center justify-center text-xl shrink-0 select-none"
-            >
-              {icon}
-            </span>
-            <h2 className="text-lg font-bold font-display text-[#16201B] dark:text-[#EDF2EE] truncate">
-              {editingHabit ? 'تعديل العادة اليومية' : 'إضافة عادة يومية جديدة'}
-            </h2>
+          <div className="flex items-center gap-3 min-w-0">
+            <HabitIconBadge iconId={icon} size="md" />
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold font-display text-[#16201B] dark:text-[#EDF2EE] truncate">
+                {editingHabit ? 'تعديل العادة اليومية' : 'إضافة عادة يومية جديدة'}
+              </h2>
+              {selectedMeta && (
+                <p className="text-[11px] text-[#6C7A72] dark:text-[#8CA095]">
+                  الأيقونة: {selectedMeta.label}
+                </p>
+              )}
+            </div>
           </div>
           <button
             type="button"
@@ -128,32 +133,33 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
-                رمز العادة
+                أيقونة العادة المخصصة
               </label>
               <span className="text-[11px] text-[#6C7A72] dark:text-[#8CA095]">
-                يُقترح تلقائياً حسب النوع أو اختر بنفسك
+                تُختار تلقائياً أو حددها بنفسك
               </span>
             </div>
-            <div className="grid grid-cols-8 gap-1.5">
-              {HABIT_EMOJI_CHOICES.map((emoji) => {
-                const selected = icon === emoji;
+            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+              {HABIT_ICON_LIST.map((item) => {
+                const selected = icon === item.id;
                 return (
                   <button
-                    key={emoji}
+                    key={item.id}
                     type="button"
+                    title={item.label}
                     onClick={() => {
-                      setIcon(emoji);
+                      setIcon(item.id);
                       setIconManuallyPicked(true);
                     }}
-                    aria-label={`اختيار الرمز ${emoji}`}
+                    aria-label={`اختيار أيقونة ${item.label}`}
                     aria-pressed={selected}
-                    className={`min-h-[42px] rounded-xl flex items-center justify-center text-lg transition-all select-none ${
+                    className={`min-h-[44px] rounded-2xl flex items-center justify-center transition-all p-1 ${
                       selected
-                        ? 'bg-[#E6F3EE] dark:bg-[#18372C] ring-2 ring-[#0F6B52] dark:ring-[#2EB88A] scale-105'
-                        : 'bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]'
+                        ? 'ring-2 ring-[#0F6B52] dark:ring-[#34D399] bg-[#E6F3EE]/60 dark:bg-[#163128]/70 scale-105'
+                        : 'hover:bg-[#F2F5F2] dark:hover:bg-[#1D2824]'
                     }`}
                   >
-                    {emoji}
+                    <HabitIconBadge iconId={item.id} size="sm" />
                   </button>
                 );
               })}

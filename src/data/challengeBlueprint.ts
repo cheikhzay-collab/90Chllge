@@ -28,6 +28,7 @@ export interface DailyHabitDefinition {
     | 'readingWriting'
     | 'prayersAdhkar'
     | 'noImpulseSpending';
+  iconId: string;
   emoji: string;
   title: string;
   shortLabel: string;
@@ -144,7 +145,8 @@ export const DAILY_HABITS: DailyHabitDefinition[] = [
   {
     number: 1,
     key: 'noSmartphone',
-    emoji: '📵',
+    iconId: 'phone-off',
+    emoji: 'phone-off',
     title: 'الامتناع التام عن الهاتف والسوشيال ميديا',
     shortLabel: 'مقاطعة الهاتف',
     application: 'تحويل الهاتف لأداة اتصال ضروري فقط وإلغاء المشتتات لإنقاذ ساعات اليوم.',
@@ -153,7 +155,8 @@ export const DAILY_HABITS: DailyHabitDefinition[] = [
   {
     number: 2,
     key: 'eyeRest4515',
-    emoji: '👁️',
+    iconId: 'eye-care',
+    emoji: 'eye-care',
     title: 'تطبيق قاعدة 45/15 لراحة العين والوقوف',
     shortLabel: 'قاعدة 45/15',
     application: '45 دقيقة تركيز أمام الحاسوب تليها 15 دقيقة وقوف وحركة ونظر لمدى بعيد.',
@@ -162,7 +165,8 @@ export const DAILY_HABITS: DailyHabitDefinition[] = [
   {
     number: 3,
     key: 'breakfastBeforeCoffee',
-    emoji: '🥗',
+    iconId: 'nutrition',
+    emoji: 'nutrition',
     title: 'الفطور الصحي قبل القهوة وكوبان ماء',
     shortLabel: 'الفطور قبل القهوة',
     application: 'شرب كوبين ماء أول الاستيقاظ وتناول إفطار مغذٍ قبل أول قطرة قهوة.',
@@ -171,7 +175,8 @@ export const DAILY_HABITS: DailyHabitDefinition[] = [
   {
     number: 4,
     key: 'surahBaqarah',
-    emoji: '📖',
+    iconId: 'quran',
+    emoji: 'quran',
     title: 'قراءة سورة البقرة يومياً + ختم القرآن شهرياً',
     shortLabel: 'سورة البقرة',
     application: 'سورة البقرة كاملة وحزبان يومياً لبركة الوقت والذهن والسكينة.',
@@ -180,7 +185,8 @@ export const DAILY_HABITS: DailyHabitDefinition[] = [
   {
     number: 5,
     key: 'walkingExercise',
-    emoji: '🚶‍♂️',
+    iconId: 'walking',
+    emoji: 'walking',
     title: 'المشي 40-60 دقيقة والتمارين والتمدد الصباحي',
     shortLabel: 'المشي والرياضة',
     application: 'تنشيط الدورة الدموية وتخفيف تيبس الظهر والرقبة وإراحة العين بالنظر للبعيد.',
@@ -189,7 +195,8 @@ export const DAILY_HABITS: DailyHabitDefinition[] = [
   {
     number: 6,
     key: 'readingWriting',
-    emoji: '✍️',
+    iconId: 'writing',
+    emoji: 'writing',
     title: 'القراءة والكتابة والتدوين اليومي',
     shortLabel: 'القراءة والتدوين',
     application: 'تغذية العقل بالأفكار المفيدة وتفريغ الذهن بالكتابة اليومية.',
@@ -198,7 +205,8 @@ export const DAILY_HABITS: DailyHabitDefinition[] = [
   {
     number: 7,
     key: 'prayersAdhkar',
-    emoji: '🕌',
+    iconId: 'mosque',
+    emoji: 'mosque',
     title: 'الصلوات الخمس في المسجد وأذكار الصباح والمساء',
     shortLabel: 'الصلوات والأذكار',
     application: 'انضباط المواعيد اليومية، السكينة النفسية، وحفظ النفس بالأذكار.',
@@ -207,7 +215,8 @@ export const DAILY_HABITS: DailyHabitDefinition[] = [
   {
     number: 8,
     key: 'noImpulseSpending',
-    emoji: '💰',
+    iconId: 'savings',
+    emoji: 'savings',
     title: 'تجنب المصاريف الصغيرة العشوائية',
     shortLabel: 'الانضباط المالي',
     application: 'طرح سؤال "هل هو ضروري؟" قبل كل مصروف وتحويل المبالغ المتفاداة لوفورات.',
@@ -216,28 +225,28 @@ export const DAILY_HABITS: DailyHabitDefinition[] = [
 ];
 
 export const HABIT_EMOJI_CHOICES = [
-  '📵', '👁️', '🥗', '📖', '🚶‍♂️', '✍️', '🕌', '💰',
-  '🎯', '💧', '🌙', '💪', '📚', '🧘‍♂️', '⏰', '🧭',
+  'phone-off', 'eye-care', 'nutrition', 'quran', 'walking', 'writing', 'mosque', 'savings',
+  'target', 'water', 'sleep', 'fitness', 'books', 'calm', 'clock', 'compass',
 ] as const;
 
 export function inferHabitEmoji(title: string, application = ''): string {
   const text = `${title} ${application}`.toLowerCase();
-  if (/هاتف|موبايل|سوشيال|جوال|شاش|إشعار/.test(text)) return '📵';
-  if (/عين|بصر|وقوف|45\/15|جلوس/.test(text)) return '👁️';
-  if (/ماء|سوائل|كوب/.test(text) && !/فطور|قهوة/.test(text)) return '💧';
-  if (/فطور|قهوة|طعام|أكل|تغذية|صحي|سكر|صيام/.test(text)) return '🥗';
-  if (/قرآن|بقرة|تلاوة|حفظ|ختم|سورة/.test(text)) return '📖';
-  if (/صلاة|صلوات|مسجد|أذكار|ذكر|دعاء|تسبيح|وتر|فجر/.test(text)) return '🕌';
-  if (/مشي|جري|خطوة|رياضة/.test(text)) return '🚶‍♂️';
-  if (/تمارين|تمدد|عضلات|جيم|ضغط|لياقة/.test(text)) return '💪';
-  if (/تأمل|تنفس|استرخاء|هدوء|سكينة/.test(text)) return '🧘‍♂️';
-  if (/نوم|سهر|مساء|استيقاظ|مبكر/.test(text)) return '🌙';
-  if (/كتابة|تدوين|يوميات|مقال/.test(text)) return '✍️';
-  if (/قراءة|كتاب|مطالعة|تعلم|دراسة|لغة/.test(text)) return '📚';
-  if (/مال|مصاريف|توفير|ادخار|فاتورة|ميزانية|شراء/.test(text)) return '💰';
-  if (/وقت|مبكر|ساعة|انضباط|موعد/.test(text)) return '⏰';
-  if (/عمل|تركيز|ملف|مشروع|إنتاجية|إنجاز/.test(text)) return '🎯';
-  return '🧭';
+  if (/هاتف|موبايل|سوشيال|جوال|شاش|إشعار/.test(text)) return 'phone-off';
+  if (/عين|بصر|وقوف|45\/15|جلوس/.test(text)) return 'eye-care';
+  if (/ماء|سوائل|كوب/.test(text) && !/فطور|قهوة/.test(text)) return 'water';
+  if (/فطور|قهوة|طعام|أكل|تغذية|صحي|سكر|صيام/.test(text)) return 'nutrition';
+  if (/قرآن|بقرة|تلاوة|حفظ|ختم|سورة/.test(text)) return 'quran';
+  if (/صلاة|صلوات|مسجد|أذكار|ذكر|دعاء|تسبيح|وتر|فجر/.test(text)) return 'mosque';
+  if (/مشي|جري|خطوة|رياضة/.test(text)) return 'walking';
+  if (/تمارين|تمدد|عضلات|جيم|ضغط|لياقة/.test(text)) return 'fitness';
+  if (/تأمل|تنفس|استرخاء|هدوء|سكينة/.test(text)) return 'calm';
+  if (/نوم|سهر|مساء|استيقاظ|مبكر/.test(text)) return 'sleep';
+  if (/كتابة|تدوين|يوميات|مقال/.test(text)) return 'writing';
+  if (/قراءة|كتاب|مطالعة|تعلم|دراسة|لغة/.test(text)) return 'books';
+  if (/مال|مصاريف|توفير|ادخار|فاتورة|ميزانية|شراء/.test(text)) return 'savings';
+  if (/وقت|مبكر|ساعة|انضباط|موعد/.test(text)) return 'clock';
+  if (/عمل|تركيز|ملف|مشروع|إنتاجية|إنجاز/.test(text)) return 'target';
+  return 'compass';
 }
 
 export function resolveHabitEmoji(habit: {
@@ -249,7 +258,7 @@ export function resolveHabitEmoji(habit: {
   if (habit.icon && habit.icon.trim().length > 0) return habit.icon.trim();
   if (habit.builtInKey) {
     const def = DAILY_HABITS.find((d) => d.key === habit.builtInKey);
-    if (def) return def.emoji;
+    if (def) return def.iconId;
   }
   return inferHabitEmoji(habit.title, habit.application ?? '');
 }

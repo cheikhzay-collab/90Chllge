@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Save } from 'lucide-react';
 import { isHabitCompletedInLog, isLogActive } from '../hooks/useChallengeStore';
 import {
+  addDaysToIso,
   DailyLog,
+  formatArabicShortDate,
   HabitItem,
   SCHEMA_LIMITS,
   WeeklyReview,
@@ -10,6 +12,7 @@ import {
 
 interface WeeklyReviewSectionProps {
   selectedDay: number;
+  startDate: string;
   dailyLogs: Record<string, DailyLog>;
   habits: HabitItem[];
   weeklyReviews: Record<string, WeeklyReview>;
@@ -21,6 +24,7 @@ interface WeeklyReviewSectionProps {
 
 export const WeeklyReviewSection: React.FC<WeeklyReviewSectionProps> = ({
   selectedDay,
+  startDate,
   dailyLogs,
   habits,
   weeklyReviews,
@@ -108,7 +112,11 @@ export const WeeklyReviewSection: React.FC<WeeklyReviewSectionProps> = ({
               المراجعة الأسبوعية — الأسبوع {weekNumber} من 13
             </h2>
             <p className="text-xs text-[#6C7A72] dark:text-[#8CA095] tabular-nums">
-              الأيام {weekStats.startDay} إلى {weekStats.endDay} من التحدي
+              الأيام {weekStats.startDay} إلى {weekStats.endDay} من التحدي ·{' '}
+              <span className="font-mono">
+                {formatArabicShortDate(addDaysToIso(startDate, weekStats.startDay - 1))} –{' '}
+                {formatArabicShortDate(addDaysToIso(startDate, weekStats.endDay - 1))}
+              </span>
             </p>
           </div>
 

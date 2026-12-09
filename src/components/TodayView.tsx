@@ -1,6 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  Calendar,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -13,11 +16,16 @@ import {
   ShieldAlert,
   Timer,
 } from 'lucide-react';
-import { resolveHabitEmoji, ROADMAP_PHASES } from '../data/challengeBlueprint';
+import { ROADMAP_PHASES } from '../data/challengeBlueprint';
 import { createEmptyDayLog, isHabitCompletedInLog } from '../hooks/useChallengeStore';
+import { evaluateCommitmentMonitor } from '../lib/commitmentMonitor';
 import {
+  addDaysToIso,
+  ChallengeDateStatus,
   ChallengeKPIs,
   DailyLog,
+  formatArabicFullDate,
+  formatArabicShortDate,
   HabitItem,
   PrayerKey,
   SCHEMA_LIMITS,
@@ -25,7 +33,9 @@ import {
   UserChallengeProfile,
 } from '../types/challenge';
 import { CommitmentHeatmap } from './CommitmentHeatmap';
+import { CommitmentMonitorCard } from './CommitmentMonitorCard';
 import { HabitEditorModal } from './HabitEditorModal';
+import { HabitIconBadge } from './HabitIcon';
 import { SpiritualTrackerCard } from './SpiritualTrackerCard';
 
 interface TodayViewProps {
@@ -35,7 +45,9 @@ interface TodayViewProps {
   archivedHabits: HabitItem[];
   kpis: ChallengeKPIs;
   selectedDay: number;
+  dateStatus: ChallengeDateStatus;
   onSelectDay: (day: number) => void;
+  onUpdateStartDate: (newStartDate: string) => Promise<void>;
   onUpsertDailyLog: (
     dayNumber: number,
     patch: Partial<Omit<DailyLog, 'id' | 'ownerId' | 'dayNumber'>>
@@ -51,6 +63,10 @@ interface TodayViewProps {
   ) => Promise<void>;
   onDeleteOrArchiveHabit: (habit: HabitItem) => Promise<void>;
   onRestoreHabit: (habit: HabitItem) => Promise<void>;
+  postIshaTime: string;
+  remindersEnabled: boolean;
+  onOpenAccountability: () => void;
+  onOpenReminderSettings: () => void;
   onOpenSos: () => void;
   onNavigateTab: (tab: TabId) => void;
 }
@@ -62,7 +78,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
   archivedHabits,
   kpis,
   selectedDay,
+  dateStatus,
   onSelectDay,
+  onUpdateStartDate,
   onUpsertDailyLog,
   onToggleHabitForDay,
   onTogglePrayerForDay,
@@ -70,6 +88,10 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onUpdateHabit,
   onDeleteOrArchiveHabit,
   onRestoreHabit,
+  postIshaTime,
+  remindersEnabled,
+  onOpenAccountability,
+  onOpenReminderSettings,
   onOpenSos,
   onNavigateTab,
 }) => {
@@ -87,7 +109,63 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const [habitModalOpen, setHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<HabitItem | null>(null);
   const [expandedHabits, setExpandedHabits] = useState<Record<string, boolean>>({});
+  const [pendingAdvanceToDay, setPendingAdvanceToDay] = useState<number | null>(null);
   const dayStripRef = useRef<HTMLDivElement>(null);
+  const selectedDayBtnRef = useRef<HTMLButtonElement | null>(null);
+  const advanceTimerRef = useRef<number | null>(null);
+
+  const selectedDateIso = useMemo(
+    () => addDaysToIso(profile.startDate, selectedDay - 1),
+    [profile.startDate, selectedDay]
+  );
+  const selectedDateFull = useMemo(
+    () => formatArabicFullDate(selectedDateIso),
+    [selectedDateIso]
+  );
+  const isViewingCalendarToday =
+    dateStatus.phaseStatus === 'active' && selectedDay === dateStatus.calendarDay;
+
+  const cancelAutoAdvance = useCallback(() => {
+    if (advanceTimerRef.current !== null) {
+      window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
+    }
+    setPendingAdvanceToDay(null);
+  }, []);
+
+  const [remainingToMidnight, setRemainingToMidnight] = useState<string>('');
+  const prevCompletionRef = useRef<{ day: number; done: number; total: number }>({
+    day: selectedDay,
+    done: -1,
+    total: habits.length,
+  });
+
+  const challengeEndDateIso = useMemo(
+    () => addDaysToIso(profile.startDate, 89),
+    [profile.startDate]
+  );
+
+  // Live countdown to midnight rollover when viewing today's calendar day
+  useEffect(() => {
+    const computeRemaining = () => {
+      const now = new Date();
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        0
+      );
+      const diffMins = Math.max(0, Math.ceil((nextMidnight.getTime() - now.getTime()) / 60000));
+      const h = Math.floor(diffMins / 60);
+      const m = diffMins % 60;
+      setRemainingToMidnight(`${h} س ${String(m).padStart(2, '0')} د`);
+    };
+    computeRemaining();
+    const timer = window.setInterval(computeRemaining, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const toggleExpandHabit = (habitId: string) => {
     setExpandedHabits((prev) => ({ ...prev, [habitId]: !prev[habitId] }));
@@ -101,7 +179,23 @@ export const TodayView: React.FC<TodayViewProps> = ({
   useEffect(() => {
     const expectedMonth: 1 | 2 | 3 = selectedDay <= 30 ? 1 : selectedDay <= 60 ? 2 : 3;
     setMonthFilter(expectedMonth);
-  }, [selectedDay]);
+    cancelAutoAdvance();
+  }, [selectedDay, cancelAutoAdvance]);
+
+  useEffect(() => {
+    return () => {
+      if (advanceTimerRef.current !== null) {
+        window.clearTimeout(advanceTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const btn = selectedDayBtnRef.current;
+    if (btn && typeof btn.scrollIntoView === 'function') {
+      btn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+  }, [selectedDay, monthFilter]);
 
   const monthDays = useMemo(() => {
     const start = (monthFilter - 1) * 30 + 1;
@@ -114,11 +208,95 @@ export const TodayView: React.FC<TodayViewProps> = ({
     return habits.filter((h) => isHabitCompletedInLog(h, currentLog)).length;
   }, [habits, currentLog]);
 
+  const [currentMinuteTick, setCurrentMinuteTick] = useState<number>(() => {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes();
+  });
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = new Date();
+      setCurrentMinuteTick(now.getHours() * 60 + now.getMinutes());
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const isPostIshaWindow = useMemo(() => {
+    if (!isViewingCalendarToday) return false;
+    const [hh, mm] = postIshaTime.split(':').map(Number);
+    const targetMins =
+      Number.isFinite(hh) && Number.isFinite(mm) ? hh * 60 + mm : 21 * 60 + 15;
+    return currentMinuteTick >= targetMins;
+  }, [isViewingCalendarToday, postIshaTime, currentMinuteTick]);
+
+  const monitorAssessment = useMemo(
+    () =>
+      evaluateCommitmentMonitor({
+        selectedDay,
+        currentLog,
+        dailyLogs,
+        habits,
+        profile,
+        kpis,
+        isViewingToday: isViewingCalendarToday,
+        currentHour: Math.floor(currentMinuteTick / 60),
+      }),
+    [
+      selectedDay,
+      currentLog,
+      dailyLogs,
+      habits,
+      profile,
+      kpis,
+      isViewingCalendarToday,
+      currentMinuteTick,
+    ]
+  );
+
   const totalHabitsCount = Math.max(1, habits.length);
   const todayPercent = Math.round((todayHabitsDone / totalHabitsCount) * 100);
+  const isDayFullyCompleted = habits.length > 0 && todayHabitsDone === habits.length;
   const ringRadius = 42;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference - (todayPercent / 100) * ringCircumference;
+
+  // Automatically advance to the next day whenever the current day transitions from incomplete -> 100% complete
+  // (whether triggered via the habit checklist, completing all 5 prayers, or logging a 45/15 eye-rest session)
+  useEffect(() => {
+    const prev = prevCompletionRef.current;
+    const sameDay = prev.day === selectedDay;
+    const sameTotal = prev.total === habits.length;
+    const justCompletedDay =
+      sameDay &&
+      sameTotal &&
+      prev.done >= 0 &&
+      prev.done < habits.length &&
+      habits.length > 0 &&
+      todayHabitsDone === habits.length;
+
+    prevCompletionRef.current = {
+      day: selectedDay,
+      done: todayHabitsDone,
+      total: habits.length,
+    };
+
+    if (justCompletedDay && selectedDay < 90) {
+      const nextDay = selectedDay + 1;
+      cancelAutoAdvance();
+      setPendingAdvanceToDay(nextDay);
+      advanceTimerRef.current = window.setTimeout(() => {
+        advanceTimerRef.current = null;
+        setPendingAdvanceToDay(null);
+        onSelectDay(nextDay);
+      }, 2200);
+    } else if (sameDay && todayHabitsDone < habits.length) {
+      cancelAutoAdvance();
+    }
+  }, [selectedDay, todayHabitsDone, habits.length, cancelAutoAdvance, onSelectDay]);
+
+  const handleToggleHabit = async (habit: HabitItem) => {
+    await onToggleHabitForDay(selectedDay, habit);
+  };
 
   const handleAdjustDeepWork = async (delta: number) => {
     const next = Math.max(0, Math.min(16, Math.round((currentLog.deepWorkHours + delta) * 10) / 10));
@@ -253,15 +431,69 @@ export const TodayView: React.FC<TodayViewProps> = ({
             </div>
 
             <div className="space-y-1.5 min-w-0">
-              <p className="text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
-                {activePhase.title} · اليوم {selectedDay} من 90 · السلسلة الحالية: {kpis.currentStreak} يوم
-              </p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
+                <span>
+                  {activePhase.title} · اليوم {selectedDay} من 90
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-[#0F6B52] dark:text-[#2EB88A]">
+                  {selectedDateFull}
+                </span>
+                {isViewingCalendarToday && (
+                  <span className="text-[#0F6B52] dark:text-[#2EB88A] font-semibold">
+                    (اليوم الفعلي)
+                  </span>
+                )}
+              </div>
               <h1 className="text-xl sm:text-2xl font-bold font-display text-[#16201B] dark:text-[#EDF2EE] text-balance">
                 {activePhase.motto}
               </h1>
-              <p className="text-sm text-[#4E5D55] dark:text-[#9EB0A6]">
-                سجل إنجازك اليومي بدقة للحفاظ على صفاء الذهن وصحة العينين.
-              </p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1">
+                <label className="inline-flex items-center gap-2 rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-3 py-1.5 text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
+                  <Calendar className="w-3.5 h-3.5 text-[#0F6B52] dark:text-[#2EB88A] shrink-0" />
+                  <span>بداية التحدي:</span>
+                  <input
+                    type="date"
+                    value={profile.startDate}
+                    onChange={(e) => void onUpdateStartDate(e.target.value)}
+                    aria-label="تاريخ بداية التحدي"
+                    className="bg-transparent font-mono tabular-nums font-semibold text-[#16201B] dark:text-[#EDF2EE] focus:outline-none cursor-pointer"
+                  />
+                </label>
+
+                <span className="text-xs text-[#6C7A72] dark:text-[#8CA095] tabular-nums">
+                  إلى <span className="font-mono">{challengeEndDateIso}</span>
+                </span>
+
+                {isViewingCalendarToday && remainingToMidnight && selectedDay < 90 && (
+                  <span className="text-xs text-[#6C7A72] dark:text-[#8CA095] tabular-nums">
+                    · اليوم الموالي بعد <strong className="font-mono text-[#16201B] dark:text-[#EDF2EE]">{remainingToMidnight}</strong>
+                  </span>
+                )}
+
+                {dateStatus.phaseStatus === 'upcoming' && (
+                  <span className="text-xs font-medium text-[#B45309] dark:text-[#FBBF24]">
+                    يبدأ التحدي بعد {dateStatus.daysUntilStart}{' '}
+                    {dateStatus.daysUntilStart === 1 ? 'يوم' : 'أيام'}
+                  </span>
+                )}
+
+                {dateStatus.phaseStatus === 'active' && !isViewingCalendarToday && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectDay(dateStatus.calendarDay)}
+                    className="text-xs font-semibold text-[#0F6B52] dark:text-[#2EB88A] underline underline-offset-4 hover:opacity-80"
+                  >
+                    العودة لليوم الفعلي (اليوم {dateStatus.calendarDay})
+                  </button>
+                )}
+
+                {dateStatus.phaseStatus === 'finished' && (
+                  <span className="text-xs font-semibold text-[#0F6B52] dark:text-[#2EB88A]">
+                    اكتملت مدة الـ 90 يوماً بنجاح
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -318,6 +550,19 @@ export const TodayView: React.FC<TodayViewProps> = ({
         </div>
       </section>
 
+      {/* Live Digital Commitment Monitor */}
+      <CommitmentMonitorCard
+        assessment={monitorAssessment}
+        deepWorkHours={currentLog.deepWorkHours}
+        deepWorkTargetHours={profile.dailyDeepWorkTargetHours}
+        currentStreak={kpis.currentStreak}
+        postIshaTime={postIshaTime}
+        remindersEnabled={remindersEnabled}
+        isPostIshaWindow={isPostIshaWindow}
+        onOpenAccountability={onOpenAccountability}
+        onOpenReminderSettings={onOpenReminderSettings}
+      />
+
       {/* Horizontal 90-Day Scroller */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -370,27 +615,47 @@ export const TodayView: React.FC<TodayViewProps> = ({
             className="flex-1 flex items-center gap-2 overflow-x-auto no-scrollbar py-1"
           >
             {monthDays.map((dayNum) => {
+              const dayIso = addDaysToIso(profile.startDate, dayNum - 1);
               const log = dailyLogs[`day_${dayNum}`];
               const doneCount = log
                 ? habits.filter((h) => isHabitCompletedInLog(h, log)).length
                 : 0;
               const isSelected = dayNum === selectedDay;
+              const isTodayCard =
+                dateStatus.phaseStatus === 'active' && dayNum === dateStatus.calendarDay;
               const isComplete = habits.length > 0 && doneCount >= Math.ceil(habits.length * 0.75);
               return (
                 <button
                   key={dayNum}
+                  ref={isSelected ? selectedDayBtnRef : undefined}
                   type="button"
                   onClick={() => onSelectDay(dayNum)}
-                  className={`min-h-[52px] min-w-[48px] px-2.5 py-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors shrink-0 ${
+                  title={`اليوم ${dayNum} · ${formatArabicFullDate(dayIso)}`}
+                  className={`relative min-h-[60px] min-w-[54px] px-2.5 py-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors shrink-0 ${
                     isSelected
                       ? 'bg-[#0F6B52] text-white'
                       : isComplete
                         ? 'bg-[#E6F3EE] dark:bg-[#163128] text-[#0F6B52] dark:text-[#6EE7B7] border border-[#C3E3D6] dark:border-[#224A3C]'
-                        : 'bg-white dark:bg-[#161E1B] text-[#16201B] dark:text-[#EDF2EE] border border-[#E4E7E2] dark:border-[#25312C] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]'
+                        : isTodayCard
+                          ? 'bg-white dark:bg-[#161E1B] text-[#0F6B52] dark:text-[#2EB88A] border-2 border-[#0F6B52] dark:border-[#2EB88A]'
+                          : 'bg-white dark:bg-[#161E1B] text-[#16201B] dark:text-[#EDF2EE] border border-[#E4E7E2] dark:border-[#25312C] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]'
                   }`}
                 >
-                  <span className="text-[11px] opacity-80">يوم</span>
-                  <span className="text-sm font-bold font-mono tabular-nums">{dayNum}</span>
+                  {isTodayCard && (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute top-1.5 left-1.5 w-1.5 h-1.5 rounded-full ${
+                        isSelected ? 'bg-white' : 'bg-[#0F6B52] dark:bg-[#2EB88A]'
+                      }`}
+                    />
+                  )}
+                  <span className="text-[10px] opacity-80 leading-none">يوم</span>
+                  <span className="text-sm font-bold font-mono tabular-nums leading-tight">
+                    {dayNum}
+                  </span>
+                  <span className="text-[10px] font-mono tabular-nums opacity-75 leading-none">
+                    {formatArabicShortDate(dayIso)}
+                  </span>
                 </button>
               );
             })}
@@ -415,10 +680,10 @@ export const TodayView: React.FC<TodayViewProps> = ({
           <div className="px-5 py-4 border-b border-[#EEF1EC] dark:border-[#23302B] flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
-                العادات اليومية والانضباط — اليوم {selectedDay}
+                العادات اليومية — اليوم {selectedDay} ({formatArabicShortDate(selectedDateIso)})
               </h2>
               <p className="text-xs text-[#6C7A72] dark:text-[#8CA095] mt-0.5 tabular-nums">
-                منجز {todayHabitsDone} من {habits.length} · اضغط على أي عادة لعرض تفاصيلها
+                منجز {todayHabitsDone} من {habits.length} · ينتقل التطبيق تلقائياً لليوم الموالي فور اكتمال العادات
               </p>
             </div>
             <button
@@ -433,6 +698,41 @@ export const TodayView: React.FC<TodayViewProps> = ({
               <span>إضافة عادة</span>
             </button>
           </div>
+
+          {pendingAdvanceToDay !== null && (
+            <div className="px-5 py-3.5 bg-[#E6F3EE] dark:bg-[#163128] border-b border-[#C3E3D6] dark:border-[#224A3C] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-[#0F6B52] dark:text-[#6EE7B7]">
+                <CheckCircle2 className="w-5 h-5 shrink-0" />
+                <span>
+                  أحسنت! اكتمل اليوم {selectedDay} بالكامل — جارٍ الانتقال تلقائياً إلى اليوم{' '}
+                  {pendingAdvanceToDay} (
+                  {formatArabicShortDate(addDaysToIso(profile.startDate, pendingAdvanceToDay - 1))}
+                  )...
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={cancelAutoAdvance}
+                  className="min-h-[36px] px-3 rounded-xl border border-[#0F6B52]/30 dark:border-[#6EE7B7]/30 text-xs font-semibold text-[#0F6B52] dark:text-[#6EE7B7] hover:bg-white/60 dark:hover:bg-black/20"
+                >
+                  البقاء هنا
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = pendingAdvanceToDay;
+                    cancelAutoAdvance();
+                    onSelectDay(target);
+                  }}
+                  className="min-h-[36px] inline-flex items-center gap-1 px-3 rounded-xl bg-[#0F6B52] text-white text-xs font-semibold hover:bg-[#0C5742]"
+                >
+                  <span>انتقل الآن</span>
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="p-2.5 sm:p-3 space-y-1.5">
             {habits.map((habit, index) => {
@@ -452,7 +752,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                   <div className="flex items-center gap-1.5 sm:gap-2 px-1.5 py-1.5 sm:px-2 sm:py-2">
                     <button
                       type="button"
-                      onClick={() => void onToggleHabitForDay(selectedDay, habit)}
+                      onClick={() => void handleToggleHabit(habit)}
                       aria-pressed={checked}
                       aria-label={checked ? `إلغاء إتمام ${habit.title}` : `تحديد ${habit.title} كمكتملة`}
                       className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl shrink-0 active:scale-90 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B52]/50"
@@ -474,16 +774,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                       aria-expanded={isExpanded}
                       className="flex-1 min-h-[48px] flex items-center gap-3 text-right py-1 pl-2 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B52]/50"
                     >
-                      <span
-                        aria-hidden="true"
-                        className={`w-11 h-11 rounded-2xl flex items-center justify-center text-[21px] leading-none shrink-0 select-none ring-1 transition-all duration-200 ${
-                          checked
-                            ? 'bg-[#DFF2E9] dark:bg-[#16372C] ring-[#0F6B52]/15 dark:ring-[#2EB88A]/20 opacity-90'
-                            : 'bg-[#F0F4F1] dark:bg-[#1D2824] ring-black/[0.04] dark:ring-white/[0.06]'
-                        }`}
-                      >
-                        {resolveHabitEmoji(habit)}
-                      </span>
+                      <HabitIconBadge habit={habit} checked={checked} size="lg" />
 
                       <span
                         className={`flex-1 min-w-0 font-display font-semibold text-[15px] sm:text-[16px] leading-[1.55] transition-colors ${
@@ -544,6 +835,25 @@ export const TodayView: React.FC<TodayViewProps> = ({
             })}
           </div>
 
+          {isDayFullyCompleted && selectedDay < 90 && pendingAdvanceToDay === null && (
+            <div className="px-5 py-3.5 bg-[#F2F8F5] dark:bg-[#13261F] border-t border-[#D6EAE1] dark:border-[#1E3B30] flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs sm:text-sm font-semibold text-[#0F6B52] dark:text-[#6EE7B7]">
+                اكتملت جميع عادات اليوم {selectedDay} بنجاح!
+              </span>
+              <button
+                type="button"
+                onClick={() => onSelectDay(selectedDay + 1)}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[#0F6B52] px-4 py-1.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#0C5742] whitespace-nowrap"
+              >
+                <span>
+                  الانتقال إلى اليوم {selectedDay + 1} (
+                  {formatArabicShortDate(addDaysToIso(profile.startDate, selectedDay))})
+                </span>
+                <ArrowLeft className="w-4 h-4 shrink-0" />
+              </button>
+            </div>
+          )}
+
           {archivedHabits.length > 0 && (
             <div className="px-5 py-3.5 bg-[#FAFBF9] dark:bg-[#121916] border-t border-[#EEF1EC] dark:border-[#23302B] space-y-2">
               <p className="text-xs font-medium text-[#6C7A72] dark:text-[#8CA095]">
@@ -558,9 +868,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                     className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] px-3 py-1 text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6] hover:text-[#0F6B52] dark:hover:text-[#2EB88A]"
                   >
                     <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                    <span aria-hidden="true" className="text-sm leading-none">
-                      {resolveHabitEmoji(h)}
-                    </span>
+                    <HabitIconBadge habit={h} size="xs" />
                     <span className="truncate max-w-[200px]">{h.title}</span>
                   </button>
                 ))}
@@ -573,6 +881,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
         <section className="lg:col-span-5 space-y-6">
           <SpiritualTrackerCard
             selectedDay={selectedDay}
+            selectedDateLabel={formatArabicShortDate(selectedDateIso)}
             currentLog={currentLog}
             totalQuranHizbs={kpis.totalQuranHizbs}
             onTogglePrayer={onTogglePrayerForDay}
@@ -584,7 +893,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
           <div className="rounded-3xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
-                تدوين وملاحظة اليوم {selectedDay}
+                تدوين وملاحظة اليوم {selectedDay} ({formatArabicShortDate(selectedDateIso)})
               </h2>
               <span className="text-xs text-[#6C7A72] dark:text-[#8CA095] font-mono tabular-nums">
                 {journalDraft.length}/{SCHEMA_LIMITS.JOURNAL_MAX_LENGTH}
@@ -667,6 +976,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
         habits={habits}
         kpis={kpis}
         selectedDay={selectedDay}
+        startDate={profile.startDate}
+        calendarDay={dateStatus.phaseStatus === 'active' ? dateStatus.calendarDay : null}
         onSelectDay={onSelectDay}
       />
 

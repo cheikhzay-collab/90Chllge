@@ -3,7 +3,6 @@ import { Calendar, ChevronDown, ChevronUp, Pencil, Plus, ShieldAlert } from 'luc
 import {
   DIAGNOSTIC_PILLARS,
   IRON_RULES,
-  resolveHabitEmoji,
   ROADMAP_PHASES,
 } from '../data/challengeBlueprint';
 import {
@@ -13,6 +12,7 @@ import {
   WeeklyReview,
 } from '../types/challenge';
 import { HabitEditorModal } from './HabitEditorModal';
+import { HabitIconBadge } from './HabitIcon';
 import { WeeklyReviewSection } from './WeeklyReviewSection';
 
 interface PlanViewProps {
@@ -148,6 +148,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
       {subTab === 'weekly' && (
         <WeeklyReviewSection
           selectedDay={selectedDay}
+          startDate={profile.startDate}
           dailyLogs={dailyLogs}
           habits={habits}
           weeklyReviews={weeklyReviews}
@@ -321,12 +322,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
                       aria-expanded={isExpanded}
                       className="w-full min-h-[60px] px-3 py-2.5 text-right flex items-center gap-3 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B52]/50"
                     >
-                      <span
-                        aria-hidden="true"
-                        className="w-11 h-11 rounded-2xl bg-[#F0F4F1] dark:bg-[#1D2824] ring-1 ring-black/[0.04] dark:ring-white/[0.06] flex items-center justify-center text-[21px] leading-none shrink-0 select-none"
-                      >
-                        {resolveHabitEmoji(habit)}
-                      </span>
+                      <HabitIconBadge habit={habit} size="lg" />
                       <span className="flex-1 min-w-0 font-display font-semibold text-[15px] sm:text-[16px] leading-[1.55] text-[#121E18] dark:text-[#F1F6F3]">
                         {habit.title}
                       </span>

@@ -149,6 +149,14 @@ export function clampNum(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+export interface ChallengeDateStatus {
+  rawDayNumber: number;
+  calendarDay: number;
+  phaseStatus: 'upcoming' | 'active' | 'finished';
+  daysUntilStart: number;
+  todayIso: string;
+}
+
 export function formatIsoDate(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -156,14 +164,76 @@ export function formatIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-export function addDaysToIso(isoDate: string, daysOffset: number): string {
+export function parseIsoDate(isoDate: string): Date {
   const parts = isoDate.split('-').map(Number);
-  const base =
-    parts.length === 3 && parts.every(Number.isFinite)
-      ? new Date(parts[0], parts[1] - 1, parts[2])
-      : new Date();
+  if (parts.length === 3 && parts.every(Number.isFinite)) {
+    return new Date(parts[0], parts[1] - 1, parts[2]);
+  }
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
+export function addDaysToIso(isoDate: string, daysOffset: number): string {
+  const base = parseIsoDate(isoDate);
   base.setDate(base.getDate() + daysOffset);
   return formatIsoDate(base);
+}
+
+export function getChallengeDateStatus(
+  startDate: string,
+  referenceTodayIso?: string
+): ChallengeDateStatus {
+  const todayIso = referenceTodayIso ?? formatIsoDate(new Date());
+  const start = parseIsoDate(startDate);
+  const today = parseIsoDate(todayIso);
+  const diffDays =
+    Math.round((today.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+
+  if (diffDays < 1) {
+    return {
+      rawDayNumber: diffDays,
+      calendarDay: 1,
+      phaseStatus: 'upcoming',
+      daysUntilStart: 1 - diffDays,
+      todayIso,
+    };
+  }
+  if (diffDays > 90) {
+    return {
+      rawDayNumber: diffDays,
+      calendarDay: 90,
+      phaseStatus: 'finished',
+      daysUntilStart: 0,
+      todayIso,
+    };
+  }
+  return {
+    rawDayNumber: diffDays,
+    calendarDay: diffDays,
+    phaseStatus: 'active',
+    daysUntilStart: 0,
+    todayIso,
+  };
+}
+
+export function formatArabicFullDate(isoDate: string): string {
+  const date = parseIsoDate(isoDate);
+  try {
+    return new Intl.DateTimeFormat('ar-u-nu-latn', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(date);
+  } catch {
+    return isoDate;
+  }
+}
+
+export function formatArabicShortDate(isoDate: string): string {
+  const parts = isoDate.split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}`;
 }
 
 export function generateSafeId(prefix: string): string {

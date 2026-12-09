@@ -1,13 +1,21 @@
 import React from 'react';
 import { Flame } from 'lucide-react';
 import { isHabitCompletedInLog } from '../hooks/useChallengeStore';
-import { ChallengeKPIs, DailyLog, HabitItem } from '../types/challenge';
+import {
+  addDaysToIso,
+  ChallengeKPIs,
+  DailyLog,
+  formatArabicShortDate,
+  HabitItem,
+} from '../types/challenge';
 
 interface CommitmentHeatmapProps {
   dailyLogs: Record<string, DailyLog>;
   habits: HabitItem[];
   kpis: ChallengeKPIs;
   selectedDay: number;
+  startDate: string;
+  calendarDay: number | null;
   onSelectDay: (day: number) => void;
 }
 
@@ -22,14 +30,18 @@ export const CommitmentHeatmap: React.FC<CommitmentHeatmapProps> = ({
   habits,
   kpis,
   selectedDay,
+  startDate,
+  calendarDay,
   onSelectDay,
 }) => {
   const totalHabits = Math.max(1, habits.length);
 
-  const getCellClasses = (ratio: number, isSelected: boolean): string => {
+  const getCellClasses = (ratio: number, isSelected: boolean, isToday: boolean): string => {
     const ring = isSelected
       ? 'ring-2 ring-[#16201B] dark:ring-[#EDF2EE] ring-offset-1 ring-offset-white dark:ring-offset-[#161E1B]'
-      : '';
+      : isToday
+        ? 'ring-2 ring-[#0F6B52] dark:ring-[#2EB88A] ring-offset-1 ring-offset-white dark:ring-offset-[#161E1B]'
+        : '';
     if (ratio <= 0) {
       return `bg-[#EEF1EC] dark:bg-[#222E29] text-[#6C7A72] dark:text-[#8CA095] ${ring}`;
     }
@@ -50,7 +62,7 @@ export const CommitmentHeatmap: React.FC<CommitmentHeatmapProps> = ({
             خريطة التزام الـ 90 يوماً
           </h2>
           <p className="text-xs text-[#6C7A72] dark:text-[#8CA095]">
-            اضغط على أي يوم للانتقال مباشرة إلى سجله اليومي
+            اضغط على أي يوم للانتقال مباشرة إلى سجله وتاريخه
           </p>
         </div>
 
@@ -80,22 +92,25 @@ export const CommitmentHeatmap: React.FC<CommitmentHeatmapProps> = ({
             <div className="grid grid-cols-10 gap-1.5">
               {Array.from({ length: 30 }, (_, idx) => {
                 const dayNum = m.start + idx;
+                const dayIso = addDaysToIso(startDate, dayNum - 1);
                 const log = dailyLogs[`day_${dayNum}`];
                 const done = log ? habits.filter((h) => isHabitCompletedInLog(h, log)).length : 0;
                 const ratio = done / totalHabits;
                 const pct = Math.round(ratio * 100);
                 const isSelected = dayNum === selectedDay;
+                const isToday = calendarDay === dayNum;
 
                 return (
                   <button
                     key={dayNum}
                     type="button"
                     onClick={() => onSelectDay(dayNum)}
-                    title={`اليوم ${dayNum} — التزام ${pct}%`}
-                    aria-label={`اليوم ${dayNum}، نسبة الالتزام ${pct}%`}
+                    title={`اليوم ${dayNum} (${formatArabicShortDate(dayIso)})${isToday ? ' · اليوم' : ''} — التزام ${pct}%`}
+                    aria-label={`اليوم ${dayNum} بتاريخ ${dayIso}، نسبة الالتزام ${pct}%`}
                     className={`aspect-square min-h-[28px] rounded-lg flex items-center justify-center text-[11px] font-mono tabular-nums font-semibold transition-transform active:scale-95 ${getCellClasses(
                       ratio,
-                      isSelected
+                      isSelected,
+                      isToday
                     )}`}
                   >
                     {dayNum}

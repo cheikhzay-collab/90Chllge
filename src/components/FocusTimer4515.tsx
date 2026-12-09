@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Eye, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { EYE_REST_CHECKLIST } from '../data/challengeBlueprint';
-import { DailyLog } from '../types/challenge';
+import { addDaysToIso, DailyLog, formatArabicFullDate } from '../types/challenge';
 
 type TimerMode = 'focus45' | 'rest15' | 'start5';
 
@@ -31,6 +31,7 @@ const MODE_CONFIG: Record<
 
 interface FocusTimer4515Props {
   selectedDay: number;
+  startDate: string;
   currentLog: DailyLog;
   onLogFocusBlock: (addHours: number, addEyeRestSession: boolean) => Promise<void>;
 }
@@ -61,9 +62,11 @@ function playGentleChime() {
 
 export const FocusTimer4515: React.FC<FocusTimer4515Props> = ({
   selectedDay,
+  startDate,
   currentLog,
   onLogFocusBlock,
 }) => {
+  const selectedDateFull = formatArabicFullDate(addDaysToIso(startDate, selectedDay - 1));
   const [mode, setMode] = useState<TimerMode>('focus45');
   const [remainingSec, setRemainingSec] = useState(MODE_CONFIG.focus45.durationSec);
   const [isRunning, setIsRunning] = useState(false);
@@ -195,7 +198,7 @@ export const FocusTimer4515: React.FC<FocusTimer4515Props> = ({
             مؤقت قاعدة 45/15 للتركيز وصحة العين
           </h1>
           <p className="text-xs sm:text-sm text-[#4E5D55] dark:text-[#9EB0A6] mt-0.5">
-            اليوم {selectedDay} · العمل العميق اليوم: {currentLog.deepWorkHours} س · جلسات الراحة: {currentLog.eyeRestSessions}
+            اليوم {selectedDay} ({selectedDateFull}) · العمل العميق اليوم: {currentLog.deepWorkHours} س · جلسات الراحة: {currentLog.eyeRestSessions}
           </p>
         </div>
 
