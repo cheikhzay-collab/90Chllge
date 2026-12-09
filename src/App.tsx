@@ -600,10 +600,10 @@ function ChallengeAppContent() {
             <button
               type="button"
               onClick={() => setAccountSheetOpen(true)}
-              className="min-h-[40px] inline-flex items-center gap-2 rounded-xl bg-[#0F6B52] px-3.5 py-2 text-xs sm:text-sm font-medium text-white hover:bg-[#0C5742] transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-[#0F6B52] px-3 py-1.5 text-xs sm:text-sm font-medium text-white hover:bg-[#0C5742] transition-colors whitespace-nowrap shrink-0"
             >
               <UserCircle2 className="w-4 h-4 shrink-0" />
-              <span>{store.user ? 'المزامنة والإعدادات' : 'الحساب والإعدادات'}</span>
+              <span>الإعدادات</span>
             </button>
           </div>
         </div>
