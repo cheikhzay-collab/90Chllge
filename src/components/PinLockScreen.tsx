@@ -231,6 +231,7 @@ export const PinSetupModal: React.FC<PinSetupModalProps> = ({
           enabled: false,
           pinHash: '',
           autoLockOnHide: config.autoLockOnHide,
+          autoLockMinutes: config.autoLockMinutes,
           failedAttempts: 0,
           lockedUntilMs: 0,
         });
@@ -262,6 +263,7 @@ export const PinSetupModal: React.FC<PinSetupModalProps> = ({
         enabled: true,
         pinHash,
         autoLockOnHide: config.autoLockOnHide,
+        autoLockMinutes: config.autoLockMinutes,
         failedAttempts: 0,
         lockedUntilMs: 0,
       });

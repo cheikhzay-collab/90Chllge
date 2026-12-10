@@ -1,21 +1,46 @@
 const PIN_STORAGE_KEY = 'challenge_90_pin_v1';
+const PIN_SESSION_KEY = 'challenge_90_pin_session_v1';
 const PIN_SALT = 'challenge_90_local_pin_salt_v1';
+
+export type AutoLockTimeoutMinutes = 0 | 5 | 15 | 30 | 60;
+
+export const AUTO_LOCK_OPTIONS: { value: AutoLockTimeoutMinutes; label: string }[] = [
+  { value: 5, label: 'بعد 5 دقائق' },
+  { value: 15, label: 'بعد 15 دقيقة (مستحسن)' },
+  { value: 30, label: 'بعد 30 دقيقة' },
+  { value: 60, label: 'بعد ساعة' },
+  { value: 0, label: 'عند إغلاق التطبيق فقط' },
+];
 
 export interface PinLockConfig {
   enabled: boolean;
   pinHash: string;
   autoLockOnHide: boolean;
+  autoLockMinutes: AutoLockTimeoutMinutes;
   failedAttempts: number;
   lockedUntilMs: number;
+}
+
+interface PinUnlockSessionRecord {
+  pinHash: string;
+  lastActiveAt: number;
 }
 
 const DEFAULT_CONFIG: PinLockConfig = {
   enabled: false,
   pinHash: '',
   autoLockOnHide: true,
+  autoLockMinutes: 15,
   failedAttempts: 0,
   lockedUntilMs: 0,
 };
+
+function sanitizeAutoLockMinutes(val: unknown): AutoLockTimeoutMinutes {
+  if (val === 0 || val === 5 || val === 15 || val === 30 || val === 60) {
+    return val;
+  }
+  return 15;
+}
 
 export function loadPinLockConfig(): PinLockConfig {
   try {
@@ -27,6 +52,7 @@ export function loadPinLockConfig(): PinLockConfig {
       pinHash: typeof parsed.pinHash === 'string' ? parsed.pinHash : '',
       autoLockOnHide:
         typeof parsed.autoLockOnHide === 'boolean' ? parsed.autoLockOnHide : true,
+      autoLockMinutes: sanitizeAutoLockMinutes(parsed.autoLockMinutes),
       failedAttempts:
         typeof parsed.failedAttempts === 'number' && Number.isFinite(parsed.failedAttempts)
           ? Math.max(0, parsed.failedAttempts)
@@ -47,6 +73,99 @@ export function savePinLockConfig(config: PinLockConfig): void {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+function readUnlockSession(storage: Storage | undefined): PinUnlockSessionRecord | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(PIN_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PinUnlockSessionRecord>;
+    if (
+      typeof parsed.pinHash === 'string' &&
+      typeof parsed.lastActiveAt === 'number' &&
+      Number.isFinite(parsed.lastActiveAt)
+    ) {
+      return { pinHash: parsed.pinHash, lastActiveAt: parsed.lastActiveAt };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Records that the user successfully unlocked the app (persists seamlessly across page refreshes).
+ */
+export function markPinSessionUnlocked(pinHash: string): void {
+  if (!pinHash) return;
+  const payload = JSON.stringify({
+    pinHash,
+    lastActiveAt: Date.now(),
+  } satisfies PinUnlockSessionRecord);
+  try {
+    sessionStorage.setItem(PIN_SESSION_KEY, payload);
+  } catch {
+    // ignore
+  }
+  try {
+    localStorage.setItem(PIN_SESSION_KEY, payload);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Refreshes the active session timestamp while the user is actively using the app.
+ */
+export function touchPinSessionActivity(pinHash: string): void {
+  if (!pinHash) return;
+  markPinSessionUnlocked(pinHash);
+}
+
+/**
+ * Explicitly clears the unlocked session (used on manual lock or PIN disable).
+ */
+export function clearPinSessionUnlock(): void {
+  try {
+    sessionStorage.removeItem(PIN_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    localStorage.removeItem(PIN_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Checks whether the current session is still unlocked so page refreshes or brief app switches
+ * do NOT re-prompt for the PIN unnecessarily.
+ */
+export function isPinSessionCurrentlyUnlocked(config: PinLockConfig): boolean {
+  if (!config.enabled || !config.pinHash) return true;
+
+  const sessionRec =
+    typeof sessionStorage !== 'undefined' ? readUnlockSession(sessionStorage) : null;
+  const localRec =
+    typeof localStorage !== 'undefined' ? readUnlockSession(localStorage) : null;
+
+  // Mode 0: Stay unlocked across refreshes until the tab/app is closed (sessionStorage only)
+  if (config.autoLockMinutes === 0) {
+    return Boolean(sessionRec && sessionRec.pinHash === config.pinHash);
+  }
+
+  // Timed grace window (5 / 15 / 30 / 60 min): prefer the newest valid timestamp
+  const validCandidates = [sessionRec, localRec].filter(
+    (rec): rec is PinUnlockSessionRecord => Boolean(rec && rec.pinHash === config.pinHash)
+  );
+  if (validCandidates.length === 0) return false;
+
+  const latestActive = Math.max(...validCandidates.map((r) => r.lastActiveAt));
+  const elapsedMs = Math.max(0, Date.now() - latestActive);
+  const timeoutMs = config.autoLockMinutes * 60_000;
+  return elapsedMs < timeoutMs;
 }
 
 export async function hashPinCode(pin: string): Promise<string> {

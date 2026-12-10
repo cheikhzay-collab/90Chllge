@@ -45,9 +45,15 @@ import {
   PRESET_CITIES,
 } from './lib/prayerTimes';
 import {
+  AUTO_LOCK_OPTIONS,
+  AutoLockTimeoutMinutes,
+  clearPinSessionUnlock,
+  isPinSessionCurrentlyUnlocked,
   loadPinLockConfig,
+  markPinSessionUnlocked,
   PinLockConfig,
   savePinLockConfig,
+  touchPinSessionActivity,
 } from './lib/privacyLock';
 import {
   formatIsoDate,
@@ -168,7 +174,9 @@ function ChallengeAppContent() {
   const [certificateOpen, setCertificateOpen] = useState(false);
   const [planSubTabRequest, setPlanSubTabRequest] = useState<PlanSubTab | undefined>(undefined);
   const [pinConfig, setPinConfig] = useState<PinLockConfig>(() => loadPinLockConfig());
-  const [isAppLocked, setIsAppLocked] = useState<boolean>(() => loadPinLockConfig().enabled);
+  const [isAppLocked, setIsAppLocked] = useState<boolean>(
+    () => !isPinSessionCurrentlyUnlocked(loadPinLockConfig())
+  );
   const [pinModalMode, setPinModalMode] = useState<'setup' | 'disable' | null>(null);
   const [geoStatus, setGeoStatus] = useState<string | null>(null);
   const [testNotifFeedback, setTestNotifFeedback] = useState<string | null>(null);
@@ -179,30 +187,92 @@ function ChallengeAppContent() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [importingStarter, setImportingStarter] = useState(false);
   const lastFiredMinuteRef = useRef<string>('');
+  const lastPinTouchMsRef = useRef<number>(0);
   const remindersSectionRef = useRef<HTMLDivElement | null>(null);
   const dbRestoreInputRef = useRef<HTMLInputElement | null>(null);
   const lastSyncedStartDateRef = useRef<string>(store.profile.startDate);
   const lastSyncedTodayIsoRef = useRef<string>(todayIso);
 
   const handleUpdatePinConfig = (next: PinLockConfig) => {
+    const hashChanged = next.pinHash !== pinConfig.pinHash;
     setPinConfig(next);
     savePinLockConfig(next);
     if (!next.enabled) {
+      clearPinSessionUnlock();
+      setIsAppLocked(false);
+    } else if (hashChanged && next.pinHash) {
+      markPinSessionUnlocked(next.pinHash);
       setIsAppLocked(false);
     }
   };
 
-  // Auto-lock when app is hidden in background if PIN & auto-lock are enabled
+  const handleUnlockApp = () => {
+    markPinSessionUnlocked(pinConfig.pinHash);
+    lastPinTouchMsRef.current = Date.now();
+    setIsAppLocked(false);
+  };
+
+  const handleManualLockNow = () => {
+    clearPinSessionUnlock();
+    setAccountSheetOpen(false);
+    setIsAppLocked(true);
+  };
+
+  // Smart PIN session lifecycle: keeps unlocked smoothly across page refreshes and brief app switches,
+  // and only re-locks after the chosen idle/background timeout expires.
   useEffect(() => {
-    if (!pinConfig.enabled || !pinConfig.autoLockOnHide) return;
-    const onVisChange = () => {
-      if (document.visibilityState === 'hidden') {
-        setIsAppLocked(true);
+    if (!pinConfig.enabled || isAppLocked) return;
+
+    const recordActivity = (force = false) => {
+      const now = Date.now();
+      if (force || now - lastPinTouchMsRef.current >= 15_000) {
+        lastPinTouchMsRef.current = now;
+        touchPinSessionActivity(pinConfig.pinHash);
       }
     };
+
+    recordActivity(true);
+
+    const onUserActivity = () => recordActivity(false);
+    const onBeforeUnload = () => recordActivity(true);
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        recordActivity(true);
+      } else if (document.visibilityState === 'visible') {
+        if (!isPinSessionCurrentlyUnlocked(pinConfig)) {
+          clearPinSessionUnlock();
+          setIsAppLocked(true);
+        } else {
+          recordActivity(true);
+        }
+      }
+    };
+
+    window.addEventListener('pointerdown', onUserActivity, { passive: true });
+    window.addEventListener('keydown', onUserActivity, { passive: true });
+    window.addEventListener('beforeunload', onBeforeUnload);
     document.addEventListener('visibilitychange', onVisChange);
-    return () => document.removeEventListener('visibilitychange', onVisChange);
-  }, [pinConfig.enabled, pinConfig.autoLockOnHide]);
+
+    const idleCheckTimer =
+      pinConfig.autoLockMinutes > 0
+        ? window.setInterval(() => {
+            if (!isPinSessionCurrentlyUnlocked(pinConfig)) {
+              clearPinSessionUnlock();
+              setIsAppLocked(true);
+            }
+          }, 30_000)
+        : null;
+
+    return () => {
+      window.removeEventListener('pointerdown', onUserActivity);
+      window.removeEventListener('keydown', onUserActivity);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('visibilitychange', onVisChange);
+      if (idleCheckTimer !== null) {
+        window.clearInterval(idleCheckTimer);
+      }
+    };
+  }, [pinConfig, isAppLocked]);
 
   // Dynamic daily prayer times based on selected city or device GPS
   const dailyPrayerTimes = useMemo(() => {
@@ -921,10 +991,7 @@ function ChallengeAppContent() {
                   <>
                     <button
                       type="button"
-                      onClick={() => {
-                        setAccountSheetOpen(false);
-                        setIsAppLocked(true);
-                      }}
+                      onClick={handleManualLockNow}
                       className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3 text-xs font-semibold text-white hover:bg-[#0C5742] whitespace-nowrap"
                     >
                       <Lock className="w-3.5 h-3.5 shrink-0" />
@@ -958,17 +1025,34 @@ function ChallengeAppContent() {
               </div>
 
               {pinConfig.enabled && (
-                <label className="flex items-center justify-between gap-2 pt-2 border-t border-[#EEF1EC] dark:border-[#23302B] text-xs text-[#4E5D55] dark:text-[#9EB0A6] cursor-pointer">
-                  <span>قفل التطبيق تلقائياً عند مغادرة الشاشة</span>
-                  <input
-                    type="checkbox"
-                    checked={pinConfig.autoLockOnHide}
-                    onChange={(e) =>
-                      handleUpdatePinConfig({ ...pinConfig, autoLockOnHide: e.target.checked })
-                    }
-                    className="h-4 w-4 accent-[#0F6B52] shrink-0"
-                  />
-                </label>
+                <div className="pt-2.5 border-t border-[#EEF1EC] dark:border-[#23302B] space-y-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <label
+                      htmlFor="pin-timeout-select"
+                      className="text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6]"
+                    >
+                      القفل التلقائي بعد الخمول
+                    </label>
+                    <select
+                      id="pin-timeout-select"
+                      value={pinConfig.autoLockMinutes}
+                      onChange={(e) => {
+                        const mins = Number(e.target.value) as AutoLockTimeoutMinutes;
+                        handleUpdatePinConfig({ ...pinConfig, autoLockMinutes: mins });
+                      }}
+                      className="min-h-[38px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] focus:outline-none focus:border-[#0F6B52]"
+                    >
+                      {AUTO_LOCK_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <p className="text-[11px] text-[#6C7A72] dark:text-[#8CA095] leading-relaxed">
+                    لن يُطلب الرمز مجدداً عند تحديث الصفحة أو الرجوع السريع خلال هذه المهلة.
+                  </p>
+                </div>
               )}
             </div>
 
@@ -1371,7 +1455,7 @@ function ChallengeAppContent() {
       {pinConfig.enabled && isAppLocked && (
         <PinLockScreen
           config={pinConfig}
-          onUnlock={() => setIsAppLocked(false)}
+          onUnlock={handleUnlockApp}
           onUpdateConfig={handleUpdatePinConfig}
         />
       )}
