@@ -9,7 +9,7 @@ import {
   Compass,
   Database,
   Download,
-  FolderKanban,
+  ListTodo,
   Lock,
   LogIn,
   LogOut,
@@ -24,6 +24,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { AppLaunchSplash } from './components/AppLaunchSplash';
 import { CompletionCertificateModal } from './components/CompletionCertificateModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EveningAccountabilityModal } from './components/EveningAccountabilityModal';
@@ -65,7 +66,7 @@ import {
 const NAV_ITEMS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'today', label: 'اليوم', icon: CalendarCheck2 },
   { id: 'timer', label: 'مؤقت 45/15', icon: Timer },
-  { id: 'files', label: 'الملفات', icon: FolderKanban },
+  { id: 'files', label: 'المهام', icon: ListTodo },
   { id: 'finance', label: 'المالية', icon: Wallet },
   { id: 'plan', label: 'الخطة', icon: Compass },
 ];
@@ -632,13 +633,20 @@ function ChallengeAppContent() {
       {/* Top Bar: Clean 3-Zone Desktop Contract & Compact 56px Mobile App Bar */}
       <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/90 dark:bg-[#131B18]/90 backdrop-blur-md border-b border-[#E4E7E2] dark:border-[#23302B]">
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
-          {/* Zone 1: Brand Title */}
+          {/* Zone 1: Brand Emblem + Title */}
           <button
             type="button"
             onClick={() => setActiveTab('today')}
-            className="text-lg sm:text-xl font-bold font-display text-[#16201B] dark:text-[#EDF2EE] whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2.5 text-lg sm:text-xl font-bold font-display text-[#16201B] dark:text-[#EDF2EE] whitespace-nowrap shrink-0"
           >
-            تحدي 90 يوماً
+            <img
+              src="/pwa-192x192.png"
+              alt=""
+              width={32}
+              height={32}
+              className="w-8 h-8 rounded-[9px] shadow-xs shrink-0"
+            />
+            <span>تحدي 90 يوماً</span>
           </button>
 
           {/* Zone 2: Desktop Single-Line Text Navigation Links */}
@@ -1480,6 +1488,7 @@ function ChallengeAppContent() {
         onClose={() => setCertificateOpen(false)}
       />
 
+      <AppLaunchSplash />
       <OfflineIndicator />
     </div>
   );

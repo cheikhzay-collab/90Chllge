@@ -1123,11 +1123,11 @@ export function useChallengeStore() {
     [dailyLogs, profile.startDate, uid, upsertDailyLog]
   );
 
-  // Pending Files CRUD
+  // Pending Files / Smart Tasks CRUD
   const addPendingFile = useCallback(
-    async (title: string, category: string, notes: string) => {
+    async (title: string, category: string, notes: string): Promise<string | null> => {
       const cleanTitle = sanitizeStr(title, SCHEMA_LIMITS.FILE_TITLE_MAX_LENGTH);
-      if (!cleanTitle) return;
+      if (!cleanTitle) return null;
       const cleanCategory = sanitizeStr(category || 'عام', SCHEMA_LIMITS.FILE_CATEGORY_MAX_LENGTH);
       const cleanNotes = sanitizeStr(notes, SCHEMA_LIMITS.FILE_NOTES_MAX_LENGTH);
       const hasActive = files.some((f) => f.status === 'active');
@@ -1147,7 +1147,7 @@ export function useChallengeStore() {
 
       if (!uid) {
         setFiles((prev) => [newFile, ...prev]);
-        return;
+        return id;
       }
 
       await ensureCloudProfile(uid);
@@ -1163,8 +1163,10 @@ export function useChallengeStore() {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        return id;
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, path);
+        return null;
       }
     },
     [uid, files, ensureCloudProfile]

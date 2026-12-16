@@ -41,20 +41,20 @@ export const CERTIFICATE_THEMES: Record<CertificateTheme, CertificateThemePalett
     isLight: false,
     bgStops: ['#0A0C12', '#131722', '#07090E'],
     glowColor: 'rgba(229, 193, 88, 0.16)',
-    secondaryGlow: 'rgba(212, 175, 55, 0.08)',
-    patternStroke: 'rgba(229, 193, 88, 0.08)',
+    secondaryGlow: 'rgba(212, 175, 55, 0.07)',
+    patternStroke: 'rgba(229, 193, 88, 0.065)',
     titleStops: ['#FFF4C8', '#E5C158', '#C49428'],
     kickerColor: '#E8CB74',
     subtitleColor: 'rgba(236, 239, 246, 0.78)',
     nameColor: '#FFFFFF',
     bodyColor: 'rgba(232, 236, 244, 0.88)',
-    mutedColor: 'rgba(199, 206, 220, 0.72)',
+    mutedColor: 'rgba(199, 206, 220, 0.74)',
     accentGold: '#F2D67B',
     panelBg: 'rgba(255, 255, 255, 0.038)',
-    panelBorder: 'rgba(229, 193, 88, 0.34)',
-    panelDivider: 'rgba(229, 193, 88, 0.22)',
+    panelBorder: 'rgba(229, 193, 88, 0.36)',
+    panelDivider: 'rgba(229, 193, 88, 0.24)',
     sealCore: '#0F131D',
-    cornerGold: '#E6C25A',
+    cornerGold: '#E8C55C',
   },
   'sapphire-gold': {
     id: 'sapphire-gold',
@@ -63,16 +63,16 @@ export const CERTIFICATE_THEMES: Record<CertificateTheme, CertificateThemePalett
     bgStops: ['#071126', '#102348', '#060E20'],
     glowColor: 'rgba(232, 196, 94, 0.15)',
     secondaryGlow: 'rgba(82, 134, 224, 0.12)',
-    patternStroke: 'rgba(232, 196, 94, 0.08)',
+    patternStroke: 'rgba(232, 196, 94, 0.07)',
     titleStops: ['#FFF5CC', '#E8C55C', '#C29327'],
     kickerColor: '#EBD07D',
     subtitleColor: 'rgba(229, 236, 248, 0.82)',
     nameColor: '#FFFFFF',
     bodyColor: 'rgba(226, 234, 247, 0.9)',
-    mutedColor: 'rgba(191, 206, 230, 0.74)',
+    mutedColor: 'rgba(191, 206, 230, 0.76)',
     accentGold: '#F5DA82',
     panelBg: 'rgba(255, 255, 255, 0.045)',
-    panelBorder: 'rgba(232, 196, 94, 0.36)',
+    panelBorder: 'rgba(232, 196, 94, 0.38)',
     panelDivider: 'rgba(232, 196, 94, 0.24)',
     sealCore: '#0B1A36',
     cornerGold: '#E8C55C',
@@ -84,7 +84,7 @@ export const CERTIFICATE_THEMES: Record<CertificateTheme, CertificateThemePalett
     bgStops: ['#FFFFFF', '#FAF7F0', '#F2ECDF'],
     glowColor: 'rgba(212, 175, 55, 0.11)',
     secondaryGlow: 'rgba(182, 134, 30, 0.05)',
-    patternStroke: 'rgba(172, 129, 34, 0.085)',
+    patternStroke: 'rgba(172, 129, 34, 0.075)',
     titleStops: ['#7B560E', '#C5972B', '#7B560E'],
     kickerColor: '#956B17',
     subtitleColor: '#434B59',
@@ -94,7 +94,7 @@ export const CERTIFICATE_THEMES: Record<CertificateTheme, CertificateThemePalett
     accentGold: '#9A6F18',
     panelBg: 'rgba(17, 22, 34, 0.03)',
     panelBorder: 'rgba(182, 134, 30, 0.38)',
-    panelDivider: 'rgba(182, 134, 30, 0.22)',
+    panelDivider: 'rgba(182, 134, 30, 0.24)',
     sealCore: '#121826',
     cornerGold: '#BD8F25',
   },
@@ -186,40 +186,111 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function drawArchitecturalCorner(
+/**
+ * Draws a mathematically mirrored precision gold corner bracket + faceted jewel
+ * pointing cleanly into the corner at (x, y) with inward direction (dx, dy).
+ */
+function drawPrecisionCornerFiligree(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   dx: number,
   dy: number,
-  color: string
+  goldGrad: CanvasGradient,
+  accentColor: string
 ) {
   ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 4.5;
+
+  // Outer bold architectural L-arm hugging the middle frame
+  ctx.strokeStyle = goldGrad;
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'square';
   ctx.beginPath();
-  ctx.moveTo(x, y + dy * 88);
+  ctx.moveTo(x, y + dy * 102);
   ctx.lineTo(x, y);
-  ctx.lineTo(x + dx * 88, y);
+  ctx.lineTo(x + dx * 102, y);
   ctx.stroke();
 
-  ctx.lineWidth = 1.8;
+  // Stepped inner precision L-bracket
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(x + dx * 20, y + dy * 64);
+  ctx.moveTo(x + dx * 20, y + dy * 78);
   ctx.lineTo(x + dx * 20, y + dy * 20);
-  ctx.lineTo(x + dx * 64, y + dy * 20);
+  ctx.lineTo(x + dx * 78, y + dy * 20);
   ctx.stroke();
 
-  // Subtle architectural bevel notch
+  // Architectural 45° miter bevel
   ctx.beginPath();
-  ctx.moveTo(x + dx * 20, y + dy * 36);
-  ctx.lineTo(x + dx * 36, y + dy * 20);
+  ctx.moveTo(x + dx * 20, y + dy * 48);
+  ctx.lineTo(x + dx * 48, y + dy * 20);
   ctx.stroke();
+
+  // Faceted gold corner jewel square/diamond at exact stepped vertex
+  const jx = x + dx * 20;
+  const jy = y + dy * 20;
+  ctx.fillStyle = goldGrad;
+  ctx.beginPath();
+  ctx.moveTo(jx, jy - 9);
+  ctx.lineTo(jx + 9, jy);
+  ctx.lineTo(jx, jy + 9);
+  ctx.lineTo(jx - 9, jy);
+  ctx.closePath();
+  ctx.fill();
+
+  // Small terminal accent dots at ends of the corner bracket
+  ctx.beginPath();
+  ctx.arc(x + dx * 106, y, 3.5, 0, Math.PI * 2);
+  ctx.arc(x, y + dy * 106, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+
   ctx.restore();
 }
 
 /**
- * Draws the sculpted prestige Laurel Wreath & Crown Crest (replaces the old star)
+ * Draws a refined brushed-gold midpoint clasp/finial on each of the 4 sides.
+ */
+function drawSideMidpointFinial(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  horizontal: boolean,
+  goldGrad: CanvasGradient,
+  bgColor: string
+) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (!horizontal) ctx.rotate(Math.PI / 2);
+
+  // Subtle recessed backing pill so the diamond jewel sits cleanly on the border line
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(-38, -8, 76, 16);
+
+  // Flanking gold micro-bars
+  ctx.strokeStyle = goldGrad;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(-34, 0);
+  ctx.lineTo(-14, 0);
+  ctx.moveTo(14, 0);
+  ctx.lineTo(34, 0);
+  ctx.stroke();
+
+  // Center jewel diamond
+  ctx.fillStyle = goldGrad;
+  ctx.beginPath();
+  ctx.moveTo(0, -10);
+  ctx.lineTo(10, 0);
+  ctx.lineTo(0, 10);
+  ctx.lineTo(-10, 0);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/**
+ * Draws the sculpted prestige Laurel Wreath & Crown Crest
  */
 function drawPrestigeLaurelCrown(
   ctx: CanvasRenderingContext2D,
@@ -230,7 +301,6 @@ function drawPrestigeLaurelCrown(
   ctx.save();
   ctx.translate(cx, cy);
 
-  // Twin sweeping laurel arcs
   ctx.strokeStyle = goldGrad;
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -240,7 +310,6 @@ function drawPrestigeLaurelCrown(
   ctx.arc(0, 8, 52, -Math.PI * 0.24, Math.PI * 0.32);
   ctx.stroke();
 
-  // Sculpted laurel leaves along both sides
   ctx.fillStyle = goldGrad;
   const leafAngles = [-0.18, 0.02, 0.22, 0.42];
   for (const side of [-1, 1]) {
@@ -258,7 +327,6 @@ function drawPrestigeLaurelCrown(
     });
   }
 
-  // Minimal royal crown atop the laurel crest
   ctx.beginPath();
   ctx.moveTo(-24, -18);
   ctx.lineTo(-29, -40);
@@ -270,16 +338,13 @@ function drawPrestigeLaurelCrown(
   ctx.closePath();
   ctx.fill();
 
-  // Crown base bar
   ctx.fillRect(-24, -12, 48, 5);
 
-  // Clean '90' prestige monogram inside the wreath
   ctx.font = '700 32px "IBM Plex Mono", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('90', 0, 18);
 
-  // Delicate bottom ribbon tie
   ctx.strokeStyle = goldGrad;
   ctx.lineWidth = 2.5;
   ctx.beginPath();
@@ -292,6 +357,7 @@ function drawPrestigeLaurelCrown(
 
 /**
  * Generates an ultra-crisp 2480x1754 (A4 Landscape print quality) PNG image of the luxury certificate.
+ * Uses mathematically equidistant 3-layer architectural gold borders and mirrored corner filigree.
  */
 export function renderCertificateToPngDataUrl(params: {
   recipientName: string;
@@ -319,7 +385,7 @@ export function renderCertificateToPngDataUrl(params: {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Center warm champagne spotlight
+  // Warm Champagne Spotlight
   const glow = ctx.createRadialGradient(W / 2, H * 0.4, 80, W / 2, H * 0.4, 1020);
   glow.addColorStop(0, palette.glowColor);
   glow.addColorStop(0.55, palette.secondaryGlow);
@@ -327,97 +393,127 @@ export function renderCertificateToPngDataUrl(params: {
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle modern architectural guilloché silk waves in top-left and bottom-right corners
+  // Subtle Architectural Concentric Guilloché Arcs clipped cleanly inside the inner frame
+  const outerM = 62;
+  const midM = 82;
+  const innerM = 102;
+
   ctx.save();
+  ctx.beginPath();
+  ctx.rect(innerM, innerM, W - innerM * 2, H - innerM * 2);
+  ctx.clip();
   ctx.strokeStyle = palette.patternStroke;
-  ctx.lineWidth = 1.6;
-  for (let i = 0; i < 11; i++) {
-    const r = 240 + i * 52;
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < 10; i++) {
+    const r = 180 + i * 48;
     ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 0.52);
+    ctx.arc(innerM, innerM, r, 0, Math.PI * 0.5);
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(W, H, r, Math.PI, Math.PI * 1.52);
+    ctx.arc(W - innerM, H - innerM, r, Math.PI, Math.PI * 1.5);
     ctx.stroke();
   }
   ctx.restore();
 
   // Metallic Gold Gradient Brush
-  const goldGrad = ctx.createLinearGradient(220, 0, W - 220, H);
-  goldGrad.addColorStop(0, '#FFF2C0');
-  goldGrad.addColorStop(0.26, '#E2BD52');
+  const goldGrad = ctx.createLinearGradient(180, 0, W - 180, H);
+  goldGrad.addColorStop(0, '#FFF4C4');
+  goldGrad.addColorStop(0.26, '#E4C054');
   goldGrad.addColorStop(0.52, '#B68621');
-  goldGrad.addColorStop(0.78, '#F2D67B');
+  goldGrad.addColorStop(0.78, '#F4D880');
   goldGrad.addColorStop(1, '#9A6F16');
 
-  // 2. Architectural Double Gold Frame
+  // 2. Mathematically Equidistant 3-Layer Architectural Gold Frame
+  // Layer A: Outer Master Border
   ctx.strokeStyle = goldGrad;
   ctx.lineWidth = 6;
-  ctx.strokeRect(72, 72, W - 144, H - 144);
+  ctx.strokeRect(outerM, outerM, W - outerM * 2, H - outerM * 2);
 
+  // Layer B: Middle Structural Accent Border
   ctx.strokeStyle = palette.panelBorder;
   ctx.lineWidth = 2;
-  ctx.strokeRect(102, 102, W - 204, H - 204);
+  ctx.strokeRect(midM, midM, W - midM * 2, H - midM * 2);
 
-  // Precision Architectural Corner Ornaments
-  drawArchitecturalCorner(ctx, 118, 118, 1, 1, palette.cornerGold);
-  drawArchitecturalCorner(ctx, W - 118, 118, -1, 1, palette.cornerGold);
-  drawArchitecturalCorner(ctx, 118, H - 118, 1, -1, palette.cornerGold);
-  drawArchitecturalCorner(ctx, W - 118, H - 118, -1, -1, palette.cornerGold);
+  // Layer C: Inner Engraved Hairline Border with Chamfered Corners
+  const ch = 46;
+  ctx.strokeStyle = palette.panelDivider;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(innerM + ch, innerM);
+  ctx.lineTo(W - innerM - ch, innerM);
+  ctx.lineTo(W - innerM, innerM + ch);
+  ctx.lineTo(W - innerM, H - innerM - ch);
+  ctx.lineTo(W - innerM - ch, H - innerM);
+  ctx.lineTo(innerM + ch, H - innerM);
+  ctx.lineTo(innerM, H - innerM - ch);
+  ctx.lineTo(innerM, innerM + ch);
+  ctx.closePath();
+  ctx.stroke();
+
+  // 4 Precision Mirrored Corner Filigrees hugging all 4 corners cleanly
+  drawPrecisionCornerFiligree(ctx, midM, midM, 1, 1, goldGrad, palette.cornerGold);
+  drawPrecisionCornerFiligree(ctx, W - midM, midM, -1, 1, goldGrad, palette.cornerGold);
+  drawPrecisionCornerFiligree(ctx, midM, H - midM, 1, -1, goldGrad, palette.cornerGold);
+  drawPrecisionCornerFiligree(ctx, W - midM, H - midM, -1, -1, goldGrad, palette.cornerGold);
+
+  // 4 Side-Edge Midpoint Gold Finials (Top, Bottom, Left, Right)
+  drawSideMidpointFinial(ctx, W / 2, midM, true, goldGrad, palette.bgStops[1]);
+  drawSideMidpointFinial(ctx, W / 2, H - midM, true, goldGrad, palette.bgStops[1]);
+  drawSideMidpointFinial(ctx, midM, H / 2, false, goldGrad, palette.bgStops[1]);
+  drawSideMidpointFinial(ctx, W - midM, H / 2, false, goldGrad, palette.bgStops[1]);
 
   ctx.direction = 'rtl';
   ctx.textAlign = 'center';
 
   // 3. Sculpted Laurel & Crown Crest
-  drawPrestigeLaurelCrown(ctx, W / 2, 202, goldGrad);
+  drawPrestigeLaurelCrown(ctx, W / 2, 224, goldGrad);
 
   // Top Ceremonial Kicker
   ctx.fillStyle = palette.kickerColor;
-  ctx.font = '500 31px "Alexandria", sans-serif';
-  ctx.fillText('وثيقة إنجاز وتميّز شخصي  ·  منظومة التحول الشاملة', W / 2, 304);
+  ctx.font = '500 30px "Alexandria", sans-serif';
+  ctx.fillText('وثيقة إنجاز وتميّز شخصي  ·  منظومة التحول الشاملة', W / 2, 326);
 
   // 4. Main Display Title in Brushed Gold
-  const titleGrad = ctx.createLinearGradient(W * 0.25, 340, W * 0.75, 450);
+  const titleGrad = ctx.createLinearGradient(W * 0.25, 360, W * 0.75, 465);
   titleGrad.addColorStop(0, palette.titleStops[0]);
   titleGrad.addColorStop(0.5, palette.titleStops[1]);
   titleGrad.addColorStop(1, palette.titleStops[2]);
   ctx.fillStyle = titleGrad;
-  ctx.font = '800 106px "Alexandria", sans-serif';
-  ctx.fillText('شهادة إكمال التحدي', W / 2, 424);
+  ctx.font = '800 104px "Alexandria", sans-serif';
+  ctx.fillText('شهادة إكمال التحدي', W / 2, 442);
 
   // Sub-headline
   ctx.fillStyle = palette.subtitleColor;
-  ctx.font = '400 34px "Readex Pro", "Alexandria", sans-serif';
-  ctx.fillText('تُمنح هذه الشهادة التقديرية فخراً واعتزازاً إلى', W / 2, 512);
+  ctx.font = '400 33px "Readex Pro", "Alexandria", sans-serif';
+  ctx.fillText('تُمنح هذه الشهادة التقديرية فخراً واعتزازاً إلى', W / 2, 526);
 
   // 5. Recipient Name Showcase
   const safeName = recipientName.trim() || 'البطل المتمّ لتحدي 90 يوماً';
   ctx.fillStyle = palette.nameColor;
-  ctx.font = '700 118px "Amiri", "Alexandria", serif';
-  ctx.fillText(safeName, W / 2, 658);
+  ctx.font = '700 114px "Amiri", "Alexandria", serif';
+  ctx.fillText(safeName, W / 2, 668);
 
-  // Tapered Gold Line Under Name with Minimal Center Accent Bar
-  const lineGrad = ctx.createLinearGradient(W / 2 - 480, 0, W / 2 + 480, 0);
+  // Tapered Gold Line Under Name
+  const lineGrad = ctx.createLinearGradient(W / 2 - 460, 0, W / 2 + 460, 0);
   lineGrad.addColorStop(0, 'rgba(229, 193, 88, 0)');
   lineGrad.addColorStop(0.25, '#D4AF37');
-  lineGrad.addColorStop(0.5, '#FFF1BE');
+  lineGrad.addColorStop(0.5, '#FFF2C0');
   lineGrad.addColorStop(0.75, '#D4AF37');
   lineGrad.addColorStop(1, 'rgba(229, 193, 88, 0)');
   ctx.fillStyle = lineGrad;
-  ctx.fillRect(W / 2 - 480, 702, 960, 4);
+  ctx.fillRect(W / 2 - 460, 712, 920, 3.5);
 
-  // Optional personal honor title
   if (personalSubtitle.trim()) {
     ctx.fillStyle = palette.kickerColor;
-    ctx.font = '600 32px "Alexandria", sans-serif';
-    ctx.fillText(personalSubtitle.trim(), W / 2, 762);
+    ctx.font = '600 31px "Alexandria", sans-serif';
+    ctx.fillText(personalSubtitle.trim(), W / 2, 770);
   }
 
   // 6. Citation Prose
-  const citationY = personalSubtitle.trim() ? 836 : 802;
+  const citationY = personalSubtitle.trim() ? 842 : 808;
   ctx.fillStyle = palette.bodyColor;
-  ctx.font = '400 36px "Readex Pro", "Alexandria", sans-serif';
+  ctx.font = '400 35px "Readex Pro", "Alexandria", sans-serif';
   ctx.fillText(
     'تقديراً لانضباطه الاستثنائي وإتمامه رحلة التسعين يوماً بنجاح تام في التركيز العميق،',
     W / 2,
@@ -426,16 +522,16 @@ export function renderCertificateToPngDataUrl(params: {
   ctx.fillText(
     'التطهير الرقمي، وبناء عادات مستدامة لصحة العين والذهن والانضباط المالي.',
     W / 2,
-    citationY + 58
+    citationY + 56
   );
 
   // 7. 4 Verified Achievement Metrics Strip
-  const stripY = 992;
-  const stripW = 1960;
-  const stripH = 224;
+  const stripY = 994;
+  const stripW = 1920;
+  const stripH = 216;
   const stripX = (W - stripW) / 2;
 
-  drawRoundedRect(ctx, stripX, stripY, stripW, stripH, 28);
+  drawRoundedRect(ctx, stripX, stripY, stripW, stripH, 26);
   ctx.fillStyle = palette.panelBg;
   ctx.fill();
   ctx.strokeStyle = palette.panelBorder;
@@ -457,64 +553,61 @@ export function renderCertificateToPngDataUrl(params: {
       ctx.strokeStyle = palette.panelDivider;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(divX, stripY + 42);
-      ctx.lineTo(divX, stripY + stripH - 42);
+      ctx.moveTo(divX, stripY + 40);
+      ctx.lineTo(divX, stripY + stripH - 40);
       ctx.stroke();
     }
 
     ctx.fillStyle = palette.mutedColor;
-    ctx.font = '500 28px "Readex Pro", sans-serif';
-    ctx.fillText(m.label, cx, stripY + 76);
+    ctx.font = '500 27px "Readex Pro", sans-serif';
+    ctx.fillText(m.label, cx, stripY + 74);
 
     ctx.fillStyle = palette.accentGold;
-    ctx.font = '700 46px "IBM Plex Mono", "Alexandria", sans-serif';
-    ctx.fillText(m.value, cx, stripY + 158);
+    ctx.font = '700 44px "IBM Plex Mono", "Alexandria", sans-serif';
+    ctx.fillText(m.value, cx, stripY + 152);
   });
 
   // 8. Footer: Dates (Right), Metallic Gold Seal with Ribbons (Center), Serial (Left)
-  const footerY = 1442;
+  const footerY = 1418;
 
   ctx.save();
   ctx.translate(W / 2, footerY);
 
-  // Dual Silk Gold Ribbon Tails behind seal
-  const ribbonGrad = ctx.createLinearGradient(-70, 50, 70, 165);
+  const ribbonGrad = ctx.createLinearGradient(-70, 50, 70, 155);
   ribbonGrad.addColorStop(0, '#D4AF37');
   ribbonGrad.addColorStop(1, '#8C6214');
   ctx.fillStyle = ribbonGrad;
   ctx.beginPath();
-  ctx.moveTo(-46, 56);
-  ctx.lineTo(-76, 152);
-  ctx.lineTo(-34, 134);
-  ctx.lineTo(-10, 156);
-  ctx.lineTo(0, 70);
+  ctx.moveTo(-44, 54);
+  ctx.lineTo(-72, 146);
+  ctx.lineTo(-32, 128);
+  ctx.lineTo(-10, 150);
+  ctx.lineTo(0, 68);
   ctx.closePath();
   ctx.fill();
 
   ctx.beginPath();
-  ctx.moveTo(46, 56);
-  ctx.lineTo(76, 152);
-  ctx.lineTo(34, 134);
-  ctx.lineTo(10, 156);
-  ctx.lineTo(0, 70);
+  ctx.moveTo(44, 54);
+  ctx.lineTo(72, 146);
+  ctx.lineTo(32, 128);
+  ctx.lineTo(10, 150);
+  ctx.lineTo(0, 68);
   ctx.closePath();
   ctx.fill();
 
-  // Embossed Circular Foil Medallion
-  const sealGrad = ctx.createRadialGradient(-28, -28, 12, 0, 0, 124);
+  const sealGrad = ctx.createRadialGradient(-26, -26, 10, 0, 0, 118);
   sealGrad.addColorStop(0, '#FFF4C8');
   sealGrad.addColorStop(0.42, '#E2BD52');
   sealGrad.addColorStop(0.84, '#A3761B');
   sealGrad.addColorStop(1, '#755310');
 
   ctx.beginPath();
-  ctx.arc(0, 0, 118, 0, Math.PI * 2);
+  ctx.arc(0, 0, 112, 0, Math.PI * 2);
   ctx.fillStyle = sealGrad;
   ctx.fill();
 
-  // Inner engraved ring
   ctx.beginPath();
-  ctx.arc(0, 0, 104, 0, Math.PI * 2);
+  ctx.arc(0, 0, 99, 0, Math.PI * 2);
   ctx.strokeStyle = 'rgba(255, 245, 206, 0.85)';
   ctx.lineWidth = 2;
   ctx.setLineDash([6, 6]);
@@ -522,7 +615,7 @@ export function renderCertificateToPngDataUrl(params: {
   ctx.setLineDash([]);
 
   ctx.beginPath();
-  ctx.arc(0, 0, 90, 0, Math.PI * 2);
+  ctx.arc(0, 0, 86, 0, Math.PI * 2);
   ctx.fillStyle = palette.sealCore;
   ctx.fill();
   ctx.lineWidth = 3;
@@ -530,35 +623,35 @@ export function renderCertificateToPngDataUrl(params: {
   ctx.stroke();
 
   ctx.fillStyle = '#FAE7A5';
-  ctx.font = '700 48px "IBM Plex Mono", sans-serif';
+  ctx.font = '700 46px "IBM Plex Mono", sans-serif';
   ctx.fillText('90', 0, 8);
-  ctx.font = '600 24px "Alexandria", sans-serif';
-  ctx.fillText('وسام الإتقان', 0, 46);
+  ctx.font = '600 23px "Alexandria", sans-serif';
+  ctx.fillText('وسام الإتقان', 0, 44);
   ctx.restore();
 
   // Right Block: Dates
-  const rightX = W - 470;
+  const rightX = W - 490;
   ctx.fillStyle = palette.mutedColor;
-  ctx.font = '500 26px "Readex Pro", sans-serif';
-  ctx.fillText('فترة التحدي المعتمدة', rightX, footerY - 38);
+  ctx.font = '500 25px "Readex Pro", sans-serif';
+  ctx.fillText('فترة التحدي المعتمدة', rightX, footerY - 36);
   ctx.fillStyle = palette.nameColor;
-  ctx.font = '600 30px "IBM Plex Mono", sans-serif';
+  ctx.font = '600 29px "IBM Plex Mono", sans-serif';
   ctx.fillText(`${profile.startDate}  →  ${eligibility.endDateIso}`, rightX, footerY + 12);
   ctx.fillStyle = palette.kickerColor;
-  ctx.font = '400 24px "Readex Pro", sans-serif';
-  ctx.fillText(`تاريخ الإصدار: ${formatArabicFullDate(formatIsoDate(new Date()))}`, rightX, footerY + 58);
+  ctx.font = '400 23px "Readex Pro", sans-serif';
+  ctx.fillText(`تاريخ الإصدار: ${formatArabicFullDate(formatIsoDate(new Date()))}`, rightX, footerY + 56);
 
   // Left Block: Verification Serial
-  const leftX = 470;
+  const leftX = 490;
   ctx.fillStyle = palette.mutedColor;
-  ctx.font = '500 26px "Readex Pro", sans-serif';
-  ctx.fillText('الرقم المرجعي للشهادة', leftX, footerY - 38);
+  ctx.font = '500 25px "Readex Pro", sans-serif';
+  ctx.fillText('الرقم المرجعي للشهادة', leftX, footerY - 36);
   ctx.fillStyle = palette.nameColor;
-  ctx.font = '700 32px "IBM Plex Mono", sans-serif';
+  ctx.font = '700 31px "IBM Plex Mono", sans-serif';
   ctx.fillText(eligibility.serialCode, leftX, footerY + 12);
   ctx.fillStyle = palette.kickerColor;
-  ctx.font = '500 26px "Alexandria", sans-serif';
-  ctx.fillText('تحدي 90 يوماً — التركيز والتحول', leftX, footerY + 58);
+  ctx.font = '500 25px "Alexandria", sans-serif';
+  ctx.fillText('تحدي 90 يوماً — التركيز والتحول', leftX, footerY + 56);
 
   return canvas.toDataURL('image/png', 1.0);
 }

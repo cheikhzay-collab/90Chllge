@@ -77,6 +77,17 @@ interface CompletionCertificateModalProps {
 
 const THEME_ORDER: CertificateTheme[] = ['obsidian-gold', 'sapphire-gold', 'alabaster-gold'];
 
+/**
+ * Corner transforms within exact 2970x2100 A4 coordinate space so all 4 corners
+ * are mathematically equidistant and point cleanly into each corner.
+ */
+const CORNER_TRANSFORMS = [
+  'translate(96, 96)', // Top-Left
+  'translate(2874, 96) scale(-1, 1)', // Top-Right
+  'translate(96, 2004) scale(1, -1)', // Bottom-Left
+  'translate(2874, 2004) scale(-1, -1)', // Bottom-Right
+] as const;
+
 export const CompletionCertificateModal: React.FC<CompletionCertificateModalProps> = ({
   open,
   profile,
@@ -161,7 +172,7 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
     >
       <div
         dir="rtl"
-        className="w-full max-w-5xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#141C19] border border-[#E4E7E2] dark:border-[#26342E] p-4 sm:p-6 space-y-5 max-h-[95vh] overflow-y-auto"
+        className="w-full max-w-5xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#141C19] border border-[#E4E7E2] dark:border-[#26342E] p-4 sm:p-6 space-y-4 sm:space-y-5 max-h-[95vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Modal Header */}
@@ -222,12 +233,13 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
 
         {/* ============================================================ */}
         {/* THE LUXURY MODERN GOLD CERTIFICATE STAGE (Printable A4)      */}
+        {/* Precision-audited equidistant 2970x2100 vector borders       */}
         {/* ============================================================ */}
         <div className="w-full overflow-x-auto pb-1">
           <div
             id="printable-certificate-stage"
             dir="rtl"
-            className="relative w-full min-w-[660px] aspect-[297/210] rounded-2xl overflow-hidden select-none shadow-2xl"
+            className="relative w-full min-w-[640px] aspect-[297/210] rounded-2xl overflow-hidden select-none shadow-2xl"
             style={{
               background: `linear-gradient(135deg, ${palette.bgStops[0]} 0%, ${palette.bgStops[1]} 50%, ${palette.bgStops[2]} 100%)`,
               color: palette.nameColor,
@@ -242,80 +254,149 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
               }}
             />
 
-            {/* Subtle Modern Architectural Concentric Silk-Wave Guilloché (Corners Only) */}
+            {/* ============================================================== */}
+            {/* UNIFIED PRECISION 2970x2100 ARCHITECTURAL FRAME & EDGES SVG    */}
+            {/* Guarantees 100% equidistant top/bottom/left/right margins,     */}
+            {/* true mirrored corners, chamfered inner line & 4 side finials   */}
+            {/* ============================================================== */}
             <svg
               aria-hidden="true"
-              viewBox="0 0 1188 840"
-              preserveAspectRatio="none"
+              viewBox="0 0 2970 2100"
               className="absolute inset-0 w-full h-full pointer-events-none"
             >
-              <g fill="none" stroke={palette.patternStroke} strokeWidth="0.9">
-                {[120, 146, 172, 198, 224, 250, 276, 302, 328, 354].map((r) => (
+              <defs>
+                <linearGradient id="cert-frame-gold" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#FFF4C4" />
+                  <stop offset="26%" stopColor="#E4C054" />
+                  <stop offset="52%" stopColor="#B68621" />
+                  <stop offset="78%" stopColor="#F4D880" />
+                  <stop offset="100%" stopColor="#9A6F16" />
+                </linearGradient>
+                <clipPath id="cert-inner-clip">
+                  <rect x="122" y="122" width="2726" height="1856" />
+                </clipPath>
+              </defs>
+
+              {/* Subtle Architectural Concentric Guilloché clipped strictly inside inner frame */}
+              <g
+                clipPath="url(#cert-inner-clip)"
+                fill="none"
+                stroke={palette.patternStroke}
+                strokeWidth="1.8"
+              >
+                {[220, 276, 332, 388, 444, 500, 556, 612, 668, 724].map((r) => (
                   <React.Fragment key={r}>
-                    <circle cx="0" cy="0" r={r} />
-                    <circle cx="1188" cy="840" r={r} />
+                    <circle cx="122" cy="122" r={r} />
+                    <circle cx="2848" cy="1978" r={r} />
                   </React.Fragment>
                 ))}
               </g>
+
+              {/* Layer 1: Outer Master Brushed Gold Frame (exact 74u on all 4 sides) */}
+              <rect
+                x="74"
+                y="74"
+                width="2822"
+                height="1952"
+                fill="none"
+                stroke="url(#cert-frame-gold)"
+                strokeWidth="7"
+              />
+
+              {/* Layer 2: Middle Structural Gold Accent Frame (exact 96u on all 4 sides) */}
+              <rect
+                x="96"
+                y="96"
+                width="2778"
+                height="1908"
+                fill="none"
+                stroke={palette.panelBorder}
+                strokeWidth="2.4"
+              />
+
+              {/* Layer 3: Inner Engraved Hairline Frame with Precision 45° Corner Chamfers (exact 122u) */}
+              <polygon
+                points="178,122 2792,122 2848,178 2848,1922 2792,1978 178,1978 122,1922 122,178"
+                fill="none"
+                stroke={palette.panelDivider}
+                strokeWidth="2.2"
+              />
+
+              {/* 4 Mathematically Mirrored Corner Filigree Brackets & Faceted Jewels */}
+              {CORNER_TRANSFORMS.map((transform, idx) => (
+                <g key={idx} transform={transform}>
+                  {/* Outer bold L-arm hugging the exact corner */}
+                  <path
+                    d="M 0 124 V 0 H 124"
+                    fill="none"
+                    stroke="url(#cert-frame-gold)"
+                    strokeWidth="6"
+                    strokeLinecap="square"
+                  />
+                  {/* Stepped inner bracket */}
+                  <path
+                    d="M 24 94 V 24 H 94"
+                    fill="none"
+                    stroke={palette.cornerGold}
+                    strokeWidth="2.4"
+                    opacity="0.92"
+                  />
+                  {/* Crisp 45° architectural miter bevel */}
+                  <line
+                    x1="24"
+                    y1="58"
+                    x2="58"
+                    y2="24"
+                    stroke={palette.cornerGold}
+                    strokeWidth="2.2"
+                    opacity="0.88"
+                  />
+                  {/* Faceted gold corner jewel diamond */}
+                  <polygon points="24,13 35,24 24,35 13,24" fill="url(#cert-frame-gold)" />
+                  {/* Precision terminal jewel dots */}
+                  <circle cx="130" cy="0" r="4.2" fill="url(#cert-frame-gold)" />
+                  <circle cx="0" cy="130" r="4.2" fill="url(#cert-frame-gold)" />
+                </g>
+              ))}
+
+              {/* 4 Side-Edge Midpoint Gold Finials (Top, Bottom, Left, Right) */}
+              {[
+                { x: 1485, y: 96, rot: 0 },
+                { x: 1485, y: 2004, rot: 0 },
+                { x: 96, y: 1050, rot: 90 },
+                { x: 2874, y: 1050, rot: 90 },
+              ].map((f, idx) => (
+                <g key={idx} transform={`translate(${f.x}, ${f.y}) rotate(${f.rot})`}>
+                  <rect x="-46" y="-9" width="92" height="18" fill={palette.bgStops[1]} />
+                  <line
+                    x1="-42"
+                    y1="0"
+                    x2="-16"
+                    y2="0"
+                    stroke="url(#cert-frame-gold)"
+                    strokeWidth="2.8"
+                  />
+                  <line
+                    x1="16"
+                    y1="0"
+                    x2="42"
+                    y2="0"
+                    stroke="url(#cert-frame-gold)"
+                    strokeWidth="2.8"
+                  />
+                  <polygon points="0,-12 12,0 0,12 -12,0" fill="url(#cert-frame-gold)" />
+                </g>
+              ))}
             </svg>
 
-            {/* Double Architectural Metallic Gold Frame */}
-            <div
-              className="absolute inset-[2.8%] pointer-events-none"
-              style={{
-                border: '2px solid transparent',
-                borderImage:
-                  'linear-gradient(135deg, #FFF2C0 0%, #DFB948 30%, #A97B1C 62%, #F4DA84 100%) 1',
-              }}
-            />
-            <div
-              className="absolute inset-[4.2%] pointer-events-none"
-              style={{
-                border: `1px solid ${palette.panelBorder}`,
-              }}
-            />
-
-            {/* 4 Precision Architectural Gold Corner Bevels */}
-            {[
-              'top-[4.2%] right-[4.2%]',
-              'top-[4.2%] left-[4.2%] -scale-x-100',
-              'bottom-[4.2%] right-[4.2%] -scale-y-100',
-              'bottom-[4.2%] left-[4.2%] -scale-x-100 -scale-y-100',
-            ].map((pos, idx) => (
-              <svg
-                key={idx}
-                aria-hidden="true"
-                viewBox="0 0 64 64"
-                className={`absolute ${pos} w-[5.8%] max-w-[46px] aspect-square pointer-events-none`}
-              >
-                <path d="M62 2 H2 V62" fill="none" stroke={palette.cornerGold} strokeWidth="3.2" />
-                <path
-                  d="M46 14 H14 V46"
-                  fill="none"
-                  stroke={palette.cornerGold}
-                  strokeWidth="1.4"
-                  opacity="0.82"
-                />
-                <line
-                  x1="14"
-                  y1="26"
-                  x2="26"
-                  y2="14"
-                  stroke={palette.cornerGold}
-                  strokeWidth="1.4"
-                  opacity="0.82"
-                />
-              </svg>
-            ))}
-
-            {/* Inner Ceremonial Content Layout */}
-            <div className="relative z-10 h-full w-full px-[8%] py-[5.8%] flex flex-col justify-between text-center">
-              {/* Top Section: Sculpted Laurel Wreath & Royal Crown Crest (No Star!) */}
-              <div className="flex flex-col items-center space-y-[1.2%]">
+            {/* Inner Ceremonial Content Layout (Strictly inside inner gold frame safe zone) */}
+            <div className="relative z-10 h-full w-full px-[8.2%] py-[8%] flex flex-col justify-between text-center">
+              {/* Top Section: Sculpted Laurel Wreath & Royal Crown Crest */}
+              <div className="flex flex-col items-center space-y-[1.1%]">
                 <svg
                   aria-hidden="true"
                   viewBox="0 0 140 96"
-                  className="w-[10.8%] min-w-[78px] max-w-[116px] h-auto drop-shadow-sm"
+                  className="w-[10.4%] min-w-[74px] max-w-[112px] h-auto drop-shadow-sm"
                 >
                   <defs>
                     <linearGradient id="laurel-crown-gold" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -326,14 +407,12 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                     </linearGradient>
                   </defs>
 
-                  {/* Minimal Sculpted Crown */}
                   <path
                     d="M52 28 L47 12 L61 21 L70 7 L79 21 L93 12 L88 28 Z"
                     fill="url(#laurel-crown-gold)"
                   />
                   <rect x="52" y="31" width="36" height="3.2" rx="1.6" fill="url(#laurel-crown-gold)" />
 
-                  {/* Left Laurel Branch */}
                   <path
                     d="M53 84 C32 76 24 56 32 36"
                     fill="none"
@@ -350,7 +429,6 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                     <ellipse cx="36" cy="59" rx="5.5" ry="2.2" transform="rotate(42 36 59)" opacity="0.88" />
                   </g>
 
-                  {/* Right Laurel Branch (Mirrored) */}
                   <path
                     d="M87 84 C108 76 116 56 108 36"
                     fill="none"
@@ -367,7 +445,6 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                     <ellipse cx="104" cy="59" rx="5.5" ry="2.2" transform="rotate(-42 104 59)" opacity="0.88" />
                   </g>
 
-                  {/* Prestige '90' Monogram */}
                   <text
                     x="70"
                     y="67"
@@ -380,7 +457,6 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                     90
                   </text>
 
-                  {/* Subtle Base Tie */}
                   <path
                     d="M55 85 Q70 92 85 85"
                     fill="none"
@@ -391,14 +467,14 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                 </svg>
 
                 <p
-                  className="font-display font-medium text-[clamp(10px,1.2vw,13.5px)]"
+                  className="font-display font-medium text-[clamp(10px,1.15vw,13px)]"
                   style={{ color: palette.kickerColor }}
                 >
                   وثيقة إنجاز وتميّز شخصي · منظومة التحول الشاملة (90 يوماً)
                 </p>
 
                 <h1
-                  className="font-display font-extrabold text-[clamp(26px,4.1vw,48px)] leading-[1.18] bg-clip-text text-transparent"
+                  className="font-display font-extrabold text-[clamp(25px,3.9vw,46px)] leading-[1.18] bg-clip-text text-transparent"
                   style={{
                     backgroundImage: `linear-gradient(120deg, ${palette.titleStops[0]} 0%, ${palette.titleStops[1]} 48%, ${palette.titleStops[2]} 100%)`,
                   }}
@@ -407,7 +483,7 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                 </h1>
 
                 <p
-                  className="font-sans font-normal text-[clamp(11px,1.35vw,15px)]"
+                  className="font-sans font-normal text-[clamp(10.5px,1.25vw,14px)]"
                   style={{ color: palette.subtitleColor }}
                 >
                   تُمنح هذه الشهادة التقديرية فخراً واعتزازاً إلى
@@ -415,23 +491,23 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
               </div>
 
               {/* Center Section: Calligraphic Recipient Name + Tapered Gold Rule + Citation */}
-              <div className="flex flex-col items-center space-y-[1.5%] my-auto">
+              <div className="flex flex-col items-center space-y-[1.4%] my-auto">
                 <div className="w-full max-w-[78%] flex flex-col items-center">
                   {eligibility.isUnlocked ? (
                     <p
-                      className="font-ceremonial font-bold text-[clamp(28px,4.6vw,54px)] leading-[1.25] truncate max-w-full px-3"
+                      className="font-ceremonial font-bold text-[clamp(26px,4.4vw,50px)] leading-[1.24] truncate max-w-full px-3"
                       style={{ color: palette.nameColor }}
                     >
                       {prefs.recipientName.trim() || 'اكتب اسمك الكامل أدناه'}
                     </p>
                   ) : (
-                    <div className="flex items-center justify-center gap-2.5 py-1">
+                    <div className="flex items-center justify-center gap-2 py-0.5">
                       <Lock
-                        className="w-5 h-5 shrink-0"
+                        className="w-4 h-4 sm:w-5 sm:h-5 shrink-0"
                         style={{ color: palette.kickerColor }}
                       />
                       <p
-                        className="font-ceremonial font-bold text-[clamp(22px,3.2vw,38px)] leading-[1.25]"
+                        className="font-ceremonial font-bold text-[clamp(20px,3vw,36px)] leading-[1.25]"
                         style={{ color: palette.kickerColor }}
                       >
                         يُنقَش اسمك هنا فور إتمام اليوم 90
@@ -442,7 +518,7 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                   {/* Tapered Metallic Gold Hairline Divider */}
                   <div
                     aria-hidden="true"
-                    className="w-[72%] h-[2px] mt-1.5"
+                    className="w-[70%] h-[2px] mt-1.5"
                     style={{
                       background:
                         'linear-gradient(90deg, transparent 0%, #D4AF37 24%, #FFF3C4 50%, #D4AF37 76%, transparent 100%)',
@@ -451,7 +527,7 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
 
                   {eligibility.isUnlocked && prefs.personalSubtitle.trim() && (
                     <p
-                      className="mt-1.5 font-display font-semibold text-[clamp(11px,1.35vw,15px)]"
+                      className="mt-1.5 font-display font-semibold text-[clamp(10.5px,1.25vw,14px)]"
                       style={{ color: palette.kickerColor }}
                     >
                       {prefs.personalSubtitle.trim()}
@@ -460,7 +536,7 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                 </div>
 
                 <p
-                  className="max-w-[78%] font-sans font-normal text-[clamp(10.5px,1.3vw,14.5px)] leading-[1.75]"
+                  className="max-w-[76%] font-sans font-normal text-[clamp(10px,1.2vw,13.5px)] leading-[1.72]"
                   style={{ color: palette.bodyColor }}
                 >
                   تقديراً لانضباطه الاستثنائي وإتمامه رحلة التسعين يوماً بنجاح تام في التركيز العميق،
@@ -469,7 +545,7 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
 
                 {/* 4 Verified Real Achievement Metrics Strip */}
                 <div
-                  className="w-full max-w-[88%] rounded-xl grid grid-cols-4 py-[1.6%] px-2"
+                  className="w-full max-w-[86%] rounded-xl grid grid-cols-4 py-[1.4%] px-2"
                   style={{
                     backgroundColor: palette.panelBg,
                     border: `1px solid ${palette.panelBorder}`,
@@ -493,7 +569,7 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                       }}
                     >
                       <span
-                        className="block text-[clamp(9px,1vw,11.5px)]"
+                        className="block text-[clamp(8.5px,0.95vw,11px)]"
                         style={{ color: palette.mutedColor }}
                       >
                         {metric.label}
@@ -501,8 +577,8 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                       <span
                         className={`block font-mono font-bold tabular-nums ${
                           metric.compact
-                            ? 'text-[clamp(12px,1.65vw,19px)]'
-                            : 'text-[clamp(14px,2vw,22px)]'
+                            ? 'text-[clamp(11px,1.5vw,17.5px)]'
+                            : 'text-[clamp(13px,1.85vw,21px)]'
                         }`}
                         style={{ color: palette.accentGold }}
                       >
@@ -514,24 +590,24 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
               </div>
 
               {/* Bottom Ceremonial Footer: Dates | Embossed Gold Ribbon Seal | Verification Serial */}
-              <div className="grid grid-cols-3 items-center gap-3 pt-[1%]">
+              <div className="grid grid-cols-3 items-center gap-3 pt-[0.5%]">
                 {/* Right Column: Challenge Span */}
                 <div className="text-right space-y-0.5">
                   <p
-                    className="text-[clamp(8.5px,0.95vw,11px)]"
+                    className="text-[clamp(8px,0.9vw,10.5px)]"
                     style={{ color: palette.mutedColor }}
                   >
                     فترة التحدي المعتمدة
                   </p>
                   <p
                     dir="ltr"
-                    className="text-right font-mono font-semibold tabular-nums text-[clamp(10px,1.2vw,13.5px)]"
+                    className="text-right font-mono font-semibold tabular-nums text-[clamp(9.5px,1.15vw,13px)]"
                     style={{ color: palette.nameColor }}
                   >
                     {profile.startDate} → {eligibility.endDateIso}
                   </p>
                   <p
-                    className="text-[clamp(8.5px,0.95vw,11px)]"
+                    className="text-[clamp(8px,0.9vw,10.5px)]"
                     style={{ color: palette.kickerColor }}
                   >
                     تاريخ الإصدار: {issueDateArabic}
@@ -543,7 +619,7 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                   <svg
                     aria-label="ختم وسام الإتقان 90 يوماً"
                     viewBox="0 0 130 144"
-                    className="w-[46%] min-w-[68px] max-w-[96px] h-auto drop-shadow-md"
+                    className="w-[42%] min-w-[62px] max-w-[88px] h-auto drop-shadow-md"
                   >
                     <defs>
                       <radialGradient id="gold-medallion-v2" cx="35%" cy="30%" r="70%">
@@ -558,7 +634,6 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                       </linearGradient>
                     </defs>
 
-                    {/* Dual Gold Silk Ribbon Tails */}
                     <polygon
                       points="42,88 26,138 48,128 60,140 64,94"
                       fill="url(#gold-ribbon-v2)"
@@ -568,7 +643,6 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                       fill="url(#gold-ribbon-v2)"
                     />
 
-                    {/* Outer Solid Metallic Disc */}
                     <circle cx="65" cy="58" r="52" fill="url(#gold-medallion-v2)" />
                     <circle
                       cx="65"
@@ -615,20 +689,20 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
                 {/* Left Column: Verification Serial */}
                 <div className="text-left space-y-0.5">
                   <p
-                    className="text-[clamp(8.5px,0.95vw,11px)]"
+                    className="text-[clamp(8px,0.9vw,10.5px)]"
                     style={{ color: palette.mutedColor }}
                   >
                     الرقم المرجعي للشهادة
                   </p>
                   <p
                     dir="ltr"
-                    className="text-left font-mono font-bold tabular-nums text-[clamp(10px,1.25vw,14px)]"
+                    className="text-left font-mono font-bold tabular-nums text-[clamp(9.5px,1.2vw,13.5px)]"
                     style={{ color: palette.nameColor }}
                   >
                     {eligibility.serialCode}
                   </p>
                   <p
-                    className="text-[clamp(8.5px,0.95vw,11px)] font-display font-medium"
+                    className="text-[clamp(8px,0.9vw,10.5px)] font-display font-medium"
                     style={{ color: palette.kickerColor }}
                   >
                     تحدي 90 يوماً — التركيز والتحول
@@ -637,6 +711,9 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
               </div>
             </div>
           </div>
+          <p className="sm:hidden text-center text-[11px] text-[#6C7A72] dark:text-[#8CA095] pt-2">
+            اسحب الشهادة يميناً ويساراً لمعاينة جميع حواف وزوايا مقاس A4
+          </p>
         </div>
 
         {/* ============================================================ */}
@@ -664,7 +741,6 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
               </span>
             </div>
 
-            {/* Gold Progress Track */}
             <div className="h-2.5 w-full rounded-full bg-[#EFE0BE] dark:bg-[#3A2C11] overflow-hidden">
               <div
                 className="h-full rounded-full bg-gradient-to-l from-[#D4AF37] to-[#B45309] transition-all duration-500"
@@ -672,7 +748,6 @@ export const CompletionCertificateModal: React.FC<CompletionCertificateModalProp
               />
             </div>
 
-            {/* Locked Preview Form Controls (Visibly Disabled) */}
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 pt-1 opacity-65">
               <input
                 type="text"

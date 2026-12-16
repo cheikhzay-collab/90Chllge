@@ -93,10 +93,19 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
     >
       <div className="w-full max-w-xs space-y-7 text-center">
         <div className="flex flex-col items-center space-y-3">
-          <div className="w-14 h-14 rounded-2xl bg-[#E6F3EE] dark:bg-[#153127] text-[#0F6B52] dark:text-[#34D399] flex items-center justify-center">
-            <Lock className="w-7 h-7" />
+          <div className="relative">
+            <img
+              src="/pwa-192x192.png"
+              alt="تحدي 90 يوماً"
+              width={68}
+              height={68}
+              className="w-[68px] h-[68px] rounded-[18px] shadow-md"
+            />
+            <span className="absolute -bottom-1.5 -left-1.5 w-7 h-7 rounded-xl bg-gradient-to-br from-[#F7E39D] to-[#B88920] text-[#091812] flex items-center justify-center shadow-sm ring-2 ring-[#F6F7F5] dark:ring-[#0E1412]">
+              <Lock className="w-3.5 h-3.5 stroke-[2.4]" />
+            </span>
           </div>
-          <div className="space-y-1">
+          <div className="space-y-1 pt-1">
             <h1 className="text-xl font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
               تحدي 90 يوماً محمي
             </h1>

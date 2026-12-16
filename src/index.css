@@ -75,6 +75,77 @@
   animation: habitDetailReveal 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes splashEmblemIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.86) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes splashTextIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes splashOrbitSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes splashHaloPulse {
+  0%, 100% {
+    opacity: 0.65;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes splashBarFill {
+  0% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.animate-splash-emblem {
+  animation: splashEmblemIn 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-splash-text {
+  animation: splashTextIn 620ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
+}
+
+.animate-splash-orbit {
+  animation: splashOrbitSpin 9s linear infinite;
+}
+
+.animate-splash-glow {
+  animation: splashHaloPulse 2.4s ease-in-out infinite;
+}
+
+.animate-splash-bar {
+  animation: splashBarFill 1150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
