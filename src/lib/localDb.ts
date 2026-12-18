@@ -16,6 +16,8 @@ import {
   UserChallengeProfile,
   WeeklyReview,
 } from '../types/challenge';
+import { sanitizeSavingsSheetData, SavingsSheetData } from './savingsSheet';
+import { sanitizeSmartTasksMetaMap, SmartTaskMeta } from './smartTasks';
 import { ExcusedDaysMap, ExcuseReasonKey } from './streakShield';
 
 export const PHONE_DB_NAME = 'challenge_90_phone_db';
@@ -50,6 +52,8 @@ export interface LocalDatabaseSnapshot {
   bills: Bill[];
   microEntries: MicroFinanceEntry[];
   excusedDays?: ExcusedDaysMap;
+  smartTasksMeta?: Record<string, SmartTaskMeta>;
+  savingsSheet?: SavingsSheetData;
 }
 
 export interface PhoneStorageInfo {
@@ -160,6 +164,8 @@ export async function loadSnapshotFromPhoneDb(): Promise<LocalDatabaseSnapshot |
     const [
       profileRow,
       excusedRow,
+      smartTasksRow,
+      savingsSheetRow,
       logsList,
       habitsList,
       reviewsList,
@@ -174,6 +180,14 @@ export async function loadSnapshotFromPhoneDb(): Promise<LocalDatabaseSnapshot |
       readOneFromStore<{ key: string; value: ExcusedDaysMap }>(
         tx.objectStore(STORES.META),
         'excusedDays'
+      ),
+      readOneFromStore<{ key: string; value: Record<string, SmartTaskMeta> }>(
+        tx.objectStore(STORES.META),
+        'smartTasksMeta'
+      ),
+      readOneFromStore<{ key: string; value: SavingsSheetData }>(
+        tx.objectStore(STORES.META),
+        'savingsSheet'
       ),
       readAllFromStore<DailyLog>(tx.objectStore(STORES.DAILY_LOGS)),
       readAllFromStore<HabitItem>(tx.objectStore(STORES.HABITS)),
@@ -217,6 +231,14 @@ export async function loadSnapshotFromPhoneDb(): Promise<LocalDatabaseSnapshot |
       bills: billsList,
       microEntries: microList,
       excusedDays: excusedRow?.value && typeof excusedRow.value === 'object' ? excusedRow.value : {},
+      smartTasksMeta:
+        smartTasksRow?.value && typeof smartTasksRow.value === 'object'
+          ? sanitizeSmartTasksMetaMap(smartTasksRow.value)
+          : undefined,
+      savingsSheet:
+        savingsSheetRow?.value && typeof savingsSheetRow.value === 'object'
+          ? sanitizeSavingsSheetData(savingsSheetRow.value)
+          : undefined,
     };
   } catch {
     return null;
@@ -247,6 +269,12 @@ export async function saveSnapshotToPhoneDb(
       const metaStore = tx.objectStore(STORES.META);
       metaStore.put({ key: 'profile', value: snapshot.profile });
       metaStore.put({ key: 'excusedDays', value: snapshot.excusedDays ?? {} });
+      if (snapshot.smartTasksMeta) {
+        metaStore.put({ key: 'smartTasksMeta', value: snapshot.smartTasksMeta });
+      }
+      if (snapshot.savingsSheet) {
+        metaStore.put({ key: 'savingsSheet', value: snapshot.savingsSheet });
+      }
       metaStore.put({ key: 'updatedAt', value: new Date().toISOString() });
 
       const logsStore = tx.objectStore(STORES.DAILY_LOGS);
@@ -545,6 +573,16 @@ export function parseAndValidateBackupJson(
       }
     }
 
+    const smartTasksMeta =
+      root.smartTasksMeta && typeof root.smartTasksMeta === 'object'
+        ? sanitizeSmartTasksMetaMap(root.smartTasksMeta)
+        : undefined;
+
+    const savingsSheet =
+      root.savingsSheet && typeof root.savingsSheet === 'object'
+        ? sanitizeSavingsSheetData(root.savingsSheet)
+        : undefined;
+
     return {
       profile,
       dailyLogs,
@@ -554,6 +592,8 @@ export function parseAndValidateBackupJson(
       bills,
       microEntries,
       excusedDays,
+      smartTasksMeta,
+      savingsSheet,
     };
   } catch {
     return null;

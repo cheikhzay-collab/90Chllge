@@ -155,8 +155,13 @@
   }
 }
 
-/* Dedicated A4 Landscape print isolation for the 90-Day Completion Certificate */
+/* Dedicated print rules: isolate A4 Landscape ONLY when the 90-Day Completion Certificate is open */
 @page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+@page certificate-landscape {
   size: A4 landscape;
   margin: 0;
 }
@@ -171,18 +176,20 @@
     print-color-adjust: exact !important;
   }
 
-  body * {
+  /* When the Certificate Modal is open, isolate it exclusively on A4 Landscape */
+  body:has(#printable-certificate-stage) * {
     visibility: hidden;
   }
 
-  #printable-certificate-stage,
-  #printable-certificate-stage * {
+  body:has(#printable-certificate-stage) #printable-certificate-stage,
+  body:has(#printable-certificate-stage) #printable-certificate-stage * {
     visibility: visible !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
   #printable-certificate-stage {
+    page: certificate-landscape;
     position: fixed !important;
     inset: 0 !important;
     width: 297mm !important;
@@ -194,5 +201,12 @@
     overflow: hidden !important;
     z-index: 99999 !important;
   }
+
+  /* When printing normal views (e.g. Savings Technical Sheet via browser menu), hide app chrome */
+  body:not(:has(#printable-certificate-stage)) header,
+  body:not(:has(#printable-certificate-stage)) nav {
+    display: none !important;
+  }
 }
+
 

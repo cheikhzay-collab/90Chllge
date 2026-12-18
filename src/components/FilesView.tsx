@@ -4,22 +4,33 @@ import {
   CalendarDays,
   Check,
   Clock,
+  Pencil,
   Play,
   Plus,
   Repeat,
   Square,
+  StickyNote,
+  Timer,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   createDefaultTaskMeta,
   evaluateTaskUrgency,
   loadSmartTasksMeta,
   saveSmartTasksMeta,
+  SMART_TASKS_UPDATED_EVENT,
   SmartTaskMeta,
   TaskCadence,
   TaskUrgencyEvaluation,
 } from '../lib/smartTasks';
 import { PendingFile, PendingFileStatus, SCHEMA_LIMITS } from '../types/challenge';
+
+export interface FocusedTaskRef {
+  id: string;
+  title: string;
+  cadence: TaskCadence;
+}
 
 interface FilesViewProps {
   files: PendingFile[];
@@ -30,7 +41,14 @@ interface FilesViewProps {
     status: PendingFileStatus,
     fiveMinStarted?: boolean
   ) => Promise<void>;
+  onUpdateFileDetails: (
+    fileId: string,
+    title: string,
+    category: string,
+    notes: string
+  ) => Promise<void>;
   onDeleteFile: (fileId: string) => Promise<void>;
+  onStartFocusTask?: (task: FocusedTaskRef) => void;
 }
 
 type TaskFilter = 'all' | 'daily' | 'weekly' | 'overdue';
@@ -45,7 +63,9 @@ export const FilesView: React.FC<FilesViewProps> = ({
   files,
   onAddFile,
   onUpdateFileStatus,
+  onUpdateFileDetails,
   onDeleteFile,
+  onStartFocusTask,
 }) => {
   const [metaMap, setMetaMap] = useState<Record<string, SmartTaskMeta>>(() =>
     loadSmartTasksMeta()
@@ -53,29 +73,41 @@ export const FilesView: React.FC<FilesViewProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [filter, setFilter] = useState<TaskFilter>('all');
 
-  // Add Task Form state
-  const [showAddForm, setShowAddForm] = useState(false);
+  // Single-Line Quick Add state
   const [title, setTitle] = useState('');
   const [cadence, setCadence] = useState<TaskCadence>('daily');
   const [notes, setNotes] = useState('');
+  const [showNoteInput, setShowNoteInput] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // Inline Task Edit state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
 
   // Per-task interactive states
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [timerTaskId, setTimerTaskId] = useState<string | null>(null);
   const [timerSecondsLeft, setTimerSecondsLeft] = useState<number>(0);
 
-  // Live clock tick (every 60s + on tab visibility return) so delay bars stay real-time
+  // Live clock tick + cross-tab smartTasksMeta sync (e.g. completed from 45/15 Timer or restored from backup)
   useEffect(() => {
     const refreshNow = () => setNowMs(Date.now());
+    const syncMetaFromStorage = () => {
+      setMetaMap(loadSmartTasksMeta());
+      setNowMs(Date.now());
+    };
     const interval = window.setInterval(refreshNow, 60_000);
     const onVis = () => {
       if (document.visibilityState === 'visible') refreshNow();
     };
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener(SMART_TASKS_UPDATED_EVENT, syncMetaFromStorage);
     return () => {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener(SMART_TASKS_UPDATED_EVENT, syncMetaFromStorage);
     };
   }, []);
 
@@ -203,7 +235,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
       .sort((a, b) => (b.meta.lastCompletedAtMs ?? 0) - (a.meta.lastCompletedAtMs ?? 0));
   }, [filteredTasks]);
 
-  const handleAddSubmit = async (e: React.FormEvent) => {
+  const handleQuickAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanTitle = title.trim();
     if (!cleanTitle || saving) return;
@@ -222,9 +254,29 @@ export const FilesView: React.FC<FilesViewProps> = ({
       }
       setTitle('');
       setNotes('');
-      setShowAddForm(false);
+      setShowNoteInput(false);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleStartEdit = (item: EnrichedTask) => {
+    setConfirmDeleteId(null);
+    setEditingId(item.file.id);
+    setEditTitle(item.file.title);
+    setEditNotes(item.file.notes);
+  };
+
+  const handleSaveEdit = async (item: EnrichedTask) => {
+    const clean = editTitle.trim();
+    if (!clean || editSaving) return;
+    setEditSaving(true);
+    try {
+      const categoryLabel = item.meta.cadence === 'daily' ? 'يومية' : 'أسبوعية';
+      await onUpdateFileDetails(item.file.id, clean, categoryLabel, editNotes.trim());
+      setEditingId(null);
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -235,7 +287,6 @@ export const FilesView: React.FC<FilesViewProps> = ({
     updateMeta((prev) => {
       const current = prev[file.id] ?? meta;
       if (urgency.isDoneForCurrentCycle) {
-        // Undo completion for current cycle cleanly restoring prior state
         return {
           ...prev,
           [file.id]: {
@@ -294,6 +345,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
 
   const handleDeleteConfirmed = async (fileId: string) => {
     setConfirmDeleteId(null);
+    if (editingId === fileId) setEditingId(null);
     if (timerTaskId === fileId) {
       setTimerTaskId(null);
       setTimerSecondsLeft(0);
@@ -311,143 +363,215 @@ export const FilesView: React.FC<FilesViewProps> = ({
     const isDone = urgency.isDoneForCurrentCycle;
     const isTimerActive = timerTaskId === file.id;
     const isConfirmingDelete = confirmDeleteId === file.id;
+    const isEditing = editingId === file.id;
 
     return (
       <article
         key={file.id}
         className={`rounded-2xl border p-4 transition-colors duration-200 space-y-3 ${urgency.cardSurfaceClass}`}
       >
-        {/* Top Row: Checkbox + Title & Metadata + Quick Actions */}
-        <div className="flex items-start gap-3">
-          {/* Tactile 44px Completion Button */}
-          <button
-            type="button"
-            onClick={() => handleToggleDone(item)}
-            aria-label={isDone ? 'إلغاء إنجاز المهمة' : 'تحديد المهمة كمنجزة'}
-            aria-pressed={isDone}
-            className="min-h-[44px] min-w-[44px] -m-1.5 flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B52] rounded-xl"
+        {isEditing ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSaveEdit(item);
+            }}
+            className="space-y-2.5"
           >
-            <span
-              className={`w-6 h-6 rounded-lg border-2 flex items-center justify-center transition-colors ${
-                isDone
-                  ? 'bg-[#0F6B52] dark:bg-[#2EB88A] border-[#0F6B52] dark:border-[#2EB88A] text-white dark:text-[#0B1411]'
-                  : urgency.status === 'overdue'
-                    ? 'border-[#DC2626] dark:border-[#F87171] bg-white dark:bg-[#161E1B]'
-                    : 'border-[#C5CFC9] dark:border-[#394A42] bg-white dark:bg-[#161E1B]'
-              }`}
+            <input
+              type="text"
+              required
+              autoFocus
+              maxLength={SCHEMA_LIMITS.FILE_TITLE_MAX_LENGTH}
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              aria-label="تعديل عنوان المهمة"
+              className="w-full min-h-[42px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#0F6B52] px-3 text-sm font-semibold text-[#16201B] dark:text-[#EDF2EE] focus:outline-none"
+            />
+            <input
+              type="text"
+              maxLength={SCHEMA_LIMITS.FILE_NOTES_MAX_LENGTH}
+              value={editNotes}
+              onChange={(e) => setEditNotes(e.target.value)}
+              placeholder="ملاحظة أو خطوة البداية (اختياري)"
+              aria-label="تعديل ملاحظة المهمة"
+              className="w-full min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-3 text-xs text-[#16201B] dark:text-[#EDF2EE] focus:outline-none focus:border-[#0F6B52]"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingId(null)}
+                className="min-h-[38px] px-3 rounded-xl text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={editSaving || !editTitle.trim()}
+                className="min-h-[38px] px-4 rounded-xl bg-[#0F6B52] text-white text-xs font-semibold hover:bg-[#0C5742] disabled:opacity-50"
+              >
+                {editSaving ? 'جارٍ الحفظ...' : 'حفظ التعديل'}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex items-start gap-3">
+            {/* Tactile 44px Completion Button */}
+            <button
+              type="button"
+              onClick={() => handleToggleDone(item)}
+              aria-label={isDone ? 'إلغاء إنجاز المهمة' : 'تحديد المهمة كمنجزة'}
+              aria-pressed={isDone}
+              className="min-h-[44px] min-w-[44px] -m-1.5 flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B52] rounded-xl"
             >
-              {isDone && <Check className="w-4 h-4 stroke-[2.8]" />}
-            </span>
-          </button>
+              <span
+                className={`w-6 h-6 rounded-lg border-2 flex items-center justify-center transition-colors ${
+                  isDone
+                    ? 'bg-[#0F6B52] dark:bg-[#2EB88A] border-[#0F6B52] dark:border-[#2EB88A] text-white dark:text-[#0B1411]'
+                    : urgency.status === 'overdue'
+                      ? 'border-[#DC2626] dark:border-[#F87171] bg-white dark:bg-[#161E1B]'
+                      : 'border-[#C5CFC9] dark:border-[#394A42] bg-white dark:bg-[#161E1B]'
+                }`}
+              >
+                {isDone && <Check className="w-4 h-4 stroke-[2.8]" />}
+              </span>
+            </button>
 
-          {/* Task Title + Quiet Metadata */}
-          <div className="flex-1 min-w-0 pt-0.5 space-y-1">
-            <h3
-              className={`text-sm sm:text-base font-bold leading-snug break-words ${
-                isDone
-                  ? 'line-through text-[#6C7A72] dark:text-[#7E9287]'
-                  : 'text-[#16201B] dark:text-[#EDF2EE]'
-              }`}
-            >
-              {file.title}
-            </h3>
+            {/* Task Title + Quiet Unboxed Metadata */}
+            <div className="flex-1 min-w-0 pt-0.5 space-y-1">
+              <h3
+                className={`text-sm sm:text-base font-bold leading-snug break-words ${
+                  isDone
+                    ? 'line-through text-[#6C7A72] dark:text-[#7E9287]'
+                    : 'text-[#16201B] dark:text-[#EDF2EE]'
+                }`}
+              >
+                {file.title}
+              </h3>
 
-            {/* Unboxed Metadata with clean separators */}
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6C7A72] dark:text-[#8CA095]">
-              <span>{meta.cadence === 'daily' ? 'مهمة يومية' : 'مهمة أسبوعية'}</span>
-              {meta.completedCount > 0 && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">
-                    {meta.completedCount === 1
-                      ? 'أُنجزت مرة واحدة'
-                      : meta.completedCount === 2
-                        ? 'أُنجزت مرتين'
-                        : `أُنجزت ${meta.completedCount} مرات`}
-                  </span>
-                </>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6C7A72] dark:text-[#8CA095]">
+                <span>{meta.cadence === 'daily' ? 'مهمة يومية' : 'مهمة أسبوعية'}</span>
+                {meta.completedCount > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">
+                      {meta.completedCount === 1
+                        ? 'أُنجزت مرة'
+                        : meta.completedCount === 2
+                          ? 'أُنجزت مرتين'
+                          : `أُنجزت ${meta.completedCount} مرات`}
+                    </span>
+                  </>
+                )}
+                {file.notes && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="truncate max-w-[210px] sm:max-w-[300px]">{file.notes}</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Interactive Controls: Cadence Toggle + Focus 45/15 + 5-Min + Edit + Delete */}
+            <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleToggleCadence(item)}
+                title="اضغط للتبديل بين يومية وأسبوعية"
+                className={`min-h-[36px] px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                  meta.cadence === 'daily'
+                    ? 'border-[#D4DCD6] dark:border-[#2C3A34] bg-[#F6F7F5] dark:bg-[#0E1412] text-[#16201B] dark:text-[#EDF2EE] hover:border-[#0F6B52]'
+                    : 'border-[#C3E3D6] dark:border-[#224A3C] bg-[#EEF8F4] dark:bg-[#132921] text-[#0F6B52] dark:text-[#34D399] hover:border-[#0F6B52]'
+                }`}
+              >
+                {meta.cadence === 'daily' ? (
+                  <Repeat className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{meta.cadence === 'daily' ? 'يومية' : 'أسبوعية'}</span>
+              </button>
+
+              {!isDone && onStartFocusTask && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onStartFocusTask({ id: file.id, title: file.title, cadence: meta.cadence })
+                  }
+                  aria-label="بدء جلسة تركيز 45/15 لهذه المهمة"
+                  title="تشغيل في مؤقت 45/15"
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#0F6B52] dark:text-[#34D399] hover:bg-[#E6F3EE] dark:hover:bg-[#153027] transition-colors shrink-0"
+                >
+                  <Timer className="w-4 h-4" />
+                </button>
               )}
-              {file.notes && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="truncate max-w-[220px] sm:max-w-[320px]">{file.notes}</span>
-                </>
+
+              {!isDone && (
+                <button
+                  type="button"
+                  onClick={() => void handleToggleFiveMinTimer(item)}
+                  aria-label={isTimerActive ? 'إيقاف مؤقت الـ 5 دقائق' : 'بدء قاعدة الـ 5 دقائق'}
+                  title="قاعدة الـ 5 دقائق"
+                  className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl transition-colors shrink-0 ${
+                    isTimerActive
+                      ? 'bg-[#0F6B52] text-white'
+                      : 'text-[#4E5D55] dark:text-[#9EB0A6] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]'
+                  }`}
+                >
+                  {isTimerActive ? (
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  ) : (
+                    <Play className="w-4 h-4" />
+                  )}
+                </button>
+              )}
+
+              {file.status !== 'completed' && !isConfirmingDelete && (
+                <button
+                  type="button"
+                  onClick={() => handleStartEdit(item)}
+                  aria-label="تعديل المهمة"
+                  title="تعديل المهمة"
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#6C7A72] hover:text-[#16201B] dark:hover:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] transition-colors shrink-0"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {isConfirmingDelete ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteConfirmed(file.id)}
+                    className="min-h-[36px] px-2.5 rounded-xl bg-[#C81E1E] text-white text-xs font-semibold whitespace-nowrap"
+                  >
+                    حذف
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(null)}
+                    aria-label="إلغاء الحذف"
+                    className="min-h-[36px] min-w-[32px] flex items-center justify-center rounded-xl text-[#6C7A72] hover:text-[#16201B] dark:hover:text-[#EDF2EE]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(file.id)}
+                  aria-label="حذف المهمة"
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#6C7A72] hover:text-[#C81E1E] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] transition-colors shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
               )}
             </div>
           </div>
+        )}
 
-          {/* Interactive Controls: Cadence Toggle + 5-Min Focus + Delete */}
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => handleToggleCadence(item)}
-              title="اضغط للتبديل بين يومية وأسبوعية"
-              className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
-                meta.cadence === 'daily'
-                  ? 'border-[#D4DCD6] dark:border-[#2C3A34] bg-[#F6F7F5] dark:bg-[#0E1412] text-[#16201B] dark:text-[#EDF2EE] hover:border-[#0F6B52]'
-                  : 'border-[#C3E3D6] dark:border-[#224A3C] bg-[#EEF8F4] dark:bg-[#132921] text-[#0F6B52] dark:text-[#34D399] hover:border-[#0F6B52]'
-              }`}
-            >
-              {meta.cadence === 'daily' ? (
-                <Repeat className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <CalendarDays className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>{meta.cadence === 'daily' ? 'يومية' : 'أسبوعية'}</span>
-            </button>
-
-            {!isDone && (
-              <button
-                type="button"
-                onClick={() => void handleToggleFiveMinTimer(item)}
-                aria-label={isTimerActive ? 'إيقاف مؤقت الـ 5 دقائق' : 'بدء قاعدة الـ 5 دقائق'}
-                title="قاعدة الـ 5 دقائق للبدء الفوري"
-                className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors shrink-0 ${
-                  isTimerActive
-                    ? 'bg-[#0F6B52] text-white'
-                    : 'text-[#4E5D55] dark:text-[#9EB0A6] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]'
-                }`}
-              >
-                {isTimerActive ? (
-                  <Square className="w-3.5 h-3.5 fill-current" />
-                ) : (
-                  <Play className="w-4 h-4" />
-                )}
-              </button>
-            )}
-
-            {isConfirmingDelete ? (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteConfirmed(file.id)}
-                  className="min-h-[38px] px-2.5 rounded-xl bg-[#C81E1E] text-white text-xs font-semibold whitespace-nowrap"
-                >
-                  حذف
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteId(null)}
-                  className="min-h-[38px] px-2 rounded-xl text-xs text-[#6C7A72] hover:text-[#16201B] dark:hover:text-[#EDF2EE]"
-                >
-                  إلغاء
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteId(file.id)}
-                aria-label="حذف المهمة"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#6C7A72] hover:text-[#C81E1E] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] transition-colors shrink-0"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Inline 5-Minute Anti-Procrastination Drawer (only when active for this task) */}
-        {isTimerActive && (
+        {/* Inline 5-Minute Anti-Procrastination Drawer */}
+        {isTimerActive && !isEditing && (
           <div className="rounded-xl bg-[#F3F8F5] dark:bg-[#11221C] border border-[#C3E3D6] dark:border-[#224A3C] px-3.5 py-2.5 flex items-center justify-between gap-3">
             <span className="text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]">
               {timerSecondsLeft > 0
@@ -511,9 +635,9 @@ export const FilesView: React.FC<FilesViewProps> = ({
   ];
 
   return (
-    <div className="space-y-5">
-      {/* Header + Primary Action */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
             لائحة المهام الذكية
@@ -523,133 +647,96 @@ export const FilesView: React.FC<FilesViewProps> = ({
             {stats.overdueCount > 0 ? ` · ${stats.overdueCount} متأخرة` : ' · لا توجد مهام متأخرة'}
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={() => setShowAddForm((v) => !v)}
-          className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#0F6B52] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0C5742] transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>مهمة جديدة</span>
-        </button>
+        <span className="text-xs font-mono tabular-nums font-bold text-[#0F6B52] dark:text-[#2EB88A]">
+          إنجاز الدورة: {stats.completionPct}%
+        </span>
       </div>
 
-      {/* Add Task Form (Clean, Fast, 2-Tap Cadence Selection) */}
-      {showAddForm && (
-        <form
-          onSubmit={(e) => void handleAddSubmit(e)}
-          className="rounded-3xl bg-white dark:bg-[#161E1B] border border-[#C3E3D6] dark:border-[#224A3C] p-5 space-y-4"
-        >
-          <h2 className="text-base font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
-            إضافة مهمة جديدة
-          </h2>
+      {/* Single-Line Fast Quick-Add Bar */}
+      <form
+        onSubmit={(e) => void handleQuickAdd(e)}
+        className="rounded-2xl bg-white dark:bg-[#161E1B] border border-[#DCE5DF] dark:border-[#26352F] p-2.5 space-y-2"
+      >
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            maxLength={SCHEMA_LIMITS.FILE_TITLE_MAX_LENGTH}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="أضف مهمة سريعة (مثال: مراجعة دفتر النصوص)..."
+            aria-label="عنوان المهمة الجديدة"
+            className="flex-1 min-w-0 min-h-[44px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] px-3.5 text-sm text-[#16201B] dark:text-[#EDF2EE] placeholder:text-[#7E8C84] focus:outline-none focus:ring-2 focus:ring-[#0F6B52]/30"
+          />
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor="smart-task-title"
-              className="block text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6]"
-            >
-              عنوان المهمة
-            </label>
-            <input
-              id="smart-task-title"
-              type="text"
-              required
-              autoFocus
-              maxLength={SCHEMA_LIMITS.FILE_TITLE_MAX_LENGTH}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="مثال: مراجعة دفتر النصوص، ترتيب المكتب، جلسة قراءة..."
-              className="w-full min-h-[46px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-3.5 text-sm text-[#16201B] dark:text-[#EDF2EE] focus:outline-none focus:border-[#0F6B52]"
-            />
-          </div>
-
-          {/* Cadence Segmented Control: Daily vs Weekly */}
-          <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
-              تكرار المهمة (يضبط شريط التأخر تلقائياً)
-            </span>
-            <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#F2F4F1] dark:bg-[#0E1412]">
-              <button
-                type="button"
-                onClick={() => setCadence('daily')}
-                className={`min-h-[48px] rounded-xl px-3 py-2 flex flex-col items-center justify-center transition-colors ${
-                  cadence === 'daily'
-                    ? 'bg-white dark:bg-[#1B2622] text-[#0F6B52] dark:text-[#34D399] shadow-xs font-bold'
-                    : 'text-[#4E5D55] dark:text-[#9EB0A6] font-medium hover:text-[#16201B] dark:hover:text-[#EDF2EE]'
-                }`}
-              >
-                <span className="text-sm inline-flex items-center gap-1.5">
-                  <Repeat className="w-4 h-4 shrink-0" />
-                  <span>يومية</span>
-                </span>
-                <span className="text-[11px] font-normal opacity-80">تتجدد كل يوم</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCadence('weekly')}
-                className={`min-h-[48px] rounded-xl px-3 py-2 flex flex-col items-center justify-center transition-colors ${
-                  cadence === 'weekly'
-                    ? 'bg-white dark:bg-[#1B2622] text-[#0F6B52] dark:text-[#34D399] shadow-xs font-bold'
-                    : 'text-[#4E5D55] dark:text-[#9EB0A6] font-medium hover:text-[#16201B] dark:hover:text-[#EDF2EE]'
-                }`}
-              >
-                <span className="text-sm inline-flex items-center gap-1.5">
-                  <CalendarDays className="w-4 h-4 shrink-0" />
-                  <span>أسبوعية</span>
-                </span>
-                <span className="text-[11px] font-normal opacity-80">تتجدد كل أسبوع</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="smart-task-notes"
-              className="block text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6]"
-            >
-              ملاحظة أو أصغر خطوة للبدء (اختياري)
-            </label>
-            <input
-              id="smart-task-notes"
-              type="text"
-              maxLength={SCHEMA_LIMITS.FILE_NOTES_MAX_LENGTH}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="مثال: إنجاز صفحة واحدة فقط للانطلاق..."
-              className="w-full min-h-[44px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-3.5 text-sm text-[#16201B] dark:text-[#EDF2EE] focus:outline-none focus:border-[#0F6B52]"
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setShowAddForm(false)}
-              className="min-h-[44px] px-4 rounded-xl text-sm font-medium text-[#4E5D55] dark:text-[#9EB0A6] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]"
-            >
-              إلغاء
-            </button>
-            <button
-              type="submit"
-              disabled={saving || !title.trim()}
-              className="min-h-[44px] px-5 rounded-xl bg-[#0F6B52] text-white text-sm font-semibold hover:bg-[#0C5742] disabled:opacity-50"
-            >
-              {saving ? 'جارٍ الحفظ...' : 'حفظ المهمة'}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Compact Overall Progress + Delay Scale Key */}
-      <section className="rounded-2xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
-          <span>تقدم إنجاز المهام في الدورة الحالية</span>
-          <span className="font-mono tabular-nums font-bold text-[#0F6B52] dark:text-[#2EB88A]">
-            {stats.completionPct}%
-          </span>
+          <button
+            type="submit"
+            disabled={saving || !title.trim()}
+            aria-label="إضافة المهمة"
+            className="min-h-[44px] min-w-[44px] sm:px-4 rounded-xl bg-[#0F6B52] text-white text-sm font-semibold hover:bg-[#0C5742] disabled:opacity-45 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">{saving ? 'حفظ...' : 'إضافة'}</span>
+          </button>
         </div>
 
+        {/* Fast Inline Cadence Selector + Optional Note Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-[#EEF1EC] dark:bg-[#0E1412]">
+            <button
+              type="button"
+              onClick={() => setCadence('daily')}
+              className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+                cadence === 'daily'
+                  ? 'bg-white dark:bg-[#1E2A25] text-[#0F6B52] dark:text-[#34D399] shadow-xs'
+                  : 'text-[#4E5D55] dark:text-[#9EB0A6]'
+              }`}
+            >
+              <Repeat className="w-3.5 h-3.5 shrink-0" />
+              <span>يومية</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCadence('weekly')}
+              className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+                cadence === 'weekly'
+                  ? 'bg-white dark:bg-[#1E2A25] text-[#0F6B52] dark:text-[#34D399] shadow-xs'
+                  : 'text-[#4E5D55] dark:text-[#9EB0A6]'
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+              <span>أسبوعية</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowNoteInput((v) => !v)}
+            className={`min-h-[34px] px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+              showNoteInput || notes
+                ? 'text-[#0F6B52] dark:text-[#34D399] bg-[#EEF8F4] dark:bg-[#132921]'
+                : 'text-[#6C7A72] dark:text-[#8CA095] hover:text-[#16201B] dark:hover:text-[#EDF2EE]'
+            }`}
+          >
+            <StickyNote className="w-3.5 h-3.5 shrink-0" />
+            <span>{showNoteInput ? 'إخفاء الملاحظة' : 'ملاحظة اختيارية'}</span>
+          </button>
+        </div>
+
+        {showNoteInput && (
+          <input
+            type="text"
+            maxLength={SCHEMA_LIMITS.FILE_NOTES_MAX_LENGTH}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="أصغر خطوة للبدء أو ملاحظة قصيرة..."
+            aria-label="ملاحظة المهمة"
+            className="w-full min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-3.5 text-xs text-[#16201B] dark:text-[#EDF2EE] focus:outline-none focus:border-[#0F6B52]"
+          />
+        )}
+      </form>
+
+      {/* Compact Overall Progress + Delay Color Key */}
+      <section className="rounded-2xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] px-4 py-3 space-y-2">
         <div className="h-2 w-full rounded-full bg-[#EEF1EC] dark:bg-[#23302B] overflow-hidden">
           <div
             className="h-full rounded-full bg-[#0F6B52] dark:bg-[#2EB88A] transition-[width] duration-300"
@@ -657,8 +744,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
           />
         </div>
 
-        {/* Clean Unboxed Color Meaning Legend */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-[#6C7A72] dark:text-[#8CA095]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6C7A72] dark:text-[#8CA095]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-1.5 rounded-full bg-[#10B981]" aria-hidden="true" />
@@ -677,7 +763,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <span>متأخرة</span>
             </span>
           </div>
-          <span>ترتيب ذكي حسب الأولوية</span>
+          <span>ترتيب تلقائي حسب الأولوية</span>
         </div>
       </section>
 
@@ -711,23 +797,15 @@ export const FilesView: React.FC<FilesViewProps> = ({
         })}
       </div>
 
-      {/* Empty State */}
+      {/* Task Lists */}
       {files.length === 0 ? (
-        <div className="rounded-3xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-8 text-center space-y-3">
+        <div className="rounded-3xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-8 text-center space-y-2">
           <p className="text-base font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
-            لائحة مهامك فارغة حالياً
+            ابدأ بكتابة أول مهمة في الشريط أعلاه
           </p>
           <p className="text-sm text-[#4E5D55] dark:text-[#9EB0A6] max-w-md mx-auto leading-relaxed">
-            أضف مهامك اليومية والأسبوعية وسيتتبع التطبيق الوقت المتبقي ويُلوّن شريط التأخر تلقائياً ليرفع المهام العاجلة إلى الأعلى.
+            حدد إن كانت يومية أو أسبوعية، وسيتابع التطبيق التأخر تلقائياً ويرفع المهام العاجلة إلى الأعلى.
           </p>
-          <button
-            type="button"
-            onClick={() => setShowAddForm(true)}
-            className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#0F6B52] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0C5742]"
-          >
-            <Plus className="w-4 h-4" />
-            <span>أضف أول مهمة</span>
-          </button>
         </div>
       ) : pendingTasks.length === 0 && completedTasks.length === 0 ? (
         <div className="rounded-2xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-6 text-center text-sm text-[#6C7A72] dark:text-[#8CA095]">
@@ -737,7 +815,6 @@ export const FilesView: React.FC<FilesViewProps> = ({
         </div>
       ) : (
         <div className="space-y-6">
-          {/* Active / Pending Tasks (Automatically Priority-Sorted by Delay & Urgency) */}
           {pendingTasks.length > 0 && (
             <section className="space-y-3">
               <div className="flex items-center justify-between px-1">
@@ -745,7 +822,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                   مطلوب إنجازها ({pendingTasks.length})
                 </h2>
                 <span className="text-xs text-[#6C7A72] dark:text-[#8CA095]">
-                  اضغط على «يومية / أسبوعية» للتبديل السريع
+                  اضغط أيقونة المؤقت للتركيز 45/15
                 </span>
               </div>
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -754,7 +831,6 @@ export const FilesView: React.FC<FilesViewProps> = ({
             </section>
           )}
 
-          {/* Completed for Current Cycle */}
           {completedTasks.length > 0 && (
             <section className="space-y-3">
               <div className="flex items-center justify-between px-1">

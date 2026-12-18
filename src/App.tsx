@@ -4,6 +4,7 @@ import {
   BellOff,
   Calendar,
   CalendarCheck2,
+  ChevronDown,
   Cloud,
   CloudOff,
   Compass,
@@ -28,7 +29,7 @@ import { AppLaunchSplash } from './components/AppLaunchSplash';
 import { CompletionCertificateModal } from './components/CompletionCertificateModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EveningAccountabilityModal } from './components/EveningAccountabilityModal';
-import { FilesView } from './components/FilesView';
+import { FilesView, FocusedTaskRef } from './components/FilesView';
 import { FinanceView } from './components/FinanceView';
 import { FocusTimer4515 } from './components/FocusTimer4515';
 import { PinLockScreen, PinSetupModal } from './components/PinLockScreen';
@@ -56,6 +57,15 @@ import {
   savePinLockConfig,
   touchPinSessionActivity,
 } from './lib/privacyLock';
+import {
+  computeOverdueTasksSummary,
+  createDefaultTaskMeta,
+  evaluateTaskUrgency,
+  loadSmartTasksMeta,
+  markSmartTaskCompleted,
+  SMART_TASKS_UPDATED_EVENT,
+  SmartTaskMeta,
+} from './lib/smartTasks';
 import {
   formatIsoDate,
   getChallengeDateStatus,
@@ -170,10 +180,18 @@ function ChallengeAppContent() {
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
   );
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
+  const [openSettingsSection, setOpenSettingsSection] = useState<
+    'appearance' | 'privacy' | 'challenge' | 'data' | null
+  >('appearance');
   const [accountabilityOpen, setAccountabilityOpen] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
   const [certificateOpen, setCertificateOpen] = useState(false);
   const [planSubTabRequest, setPlanSubTabRequest] = useState<PlanSubTab | undefined>(undefined);
+  const [smartTasksMeta, setSmartTasksMeta] = useState<Record<string, SmartTaskMeta>>(() =>
+    loadSmartTasksMeta()
+  );
+  const [tasksNowMs, setTasksNowMs] = useState<number>(() => Date.now());
+  const [focusedTask, setFocusedTask] = useState<FocusedTaskRef | null>(null);
   const [pinConfig, setPinConfig] = useState<PinLockConfig>(() => loadPinLockConfig());
   const [isAppLocked, setIsAppLocked] = useState<boolean>(
     () => !isPinSessionCurrentlyUnlocked(loadPinLockConfig())
@@ -193,6 +211,56 @@ function ChallengeAppContent() {
   const dbRestoreInputRef = useRef<HTMLInputElement | null>(null);
   const lastSyncedStartDateRef = useRef<string>(store.profile.startDate);
   const lastSyncedTodayIsoRef = useRef<string>(todayIso);
+
+  // Keep smart tasks overdue count & timer task picker live across all tabs
+  useEffect(() => {
+    const syncTasks = () => {
+      setSmartTasksMeta(loadSmartTasksMeta());
+      setTasksNowMs(Date.now());
+    };
+    const interval = window.setInterval(() => setTasksNowMs(Date.now()), 60_000);
+    window.addEventListener(SMART_TASKS_UPDATED_EVENT, syncTasks);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener(SMART_TASKS_UPDATED_EVENT, syncTasks);
+    };
+  }, []);
+
+  const overdueSummary = useMemo(
+    () => computeOverdueTasksSummary(store.files, smartTasksMeta, tasksNowMs),
+    [store.files, smartTasksMeta, tasksNowMs]
+  );
+
+  const availableFocusTasks = useMemo<FocusedTaskRef[]>(() => {
+    return store.files
+      .map((file) => {
+        const inferred = file.category && file.category.includes('أسبوع') ? 'weekly' : 'daily';
+        const meta =
+          smartTasksMeta[file.id] ??
+          createDefaultTaskMeta(inferred, file.status === 'completed', tasksNowMs);
+        const urgency = evaluateTaskUrgency(meta, tasksNowMs);
+        return {
+          id: file.id,
+          title: file.title,
+          cadence: meta.cadence,
+          isDone: urgency.isDoneForCurrentCycle,
+          priorityScore: urgency.priorityScore,
+        };
+      })
+      .filter((t) => !t.isDone)
+      .sort((a, b) => b.priorityScore - a.priorityScore)
+      .map(({ id, title, cadence }) => ({ id, title, cadence }));
+  }, [store.files, smartTasksMeta, tasksNowMs]);
+
+  const handleStartFocusTask = (task: FocusedTaskRef) => {
+    setFocusedTask(task);
+    setActiveTab('timer');
+  };
+
+  const handleCompleteFocusedTask = (task: FocusedTaskRef) => {
+    markSmartTaskCompleted(task.id, task.cadence);
+    setFocusedTask(null);
+  };
 
   const handleUpdatePinConfig = (next: PinLockConfig) => {
     const hashChanged = next.pinHash !== pinConfig.pinHash;
@@ -546,6 +614,7 @@ function ChallengeAppContent() {
   };
 
   const openReminderSettings = () => {
+    setOpenSettingsSection('appearance');
     setAccountSheetOpen(true);
     window.setTimeout(() => {
       remindersSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -656,18 +725,24 @@ function ChallengeAppContent() {
           >
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
+              const badgeCount = item.id === 'files' ? overdueSummary.overdueCount : 0;
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                  className={`py-1 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                     isActive
                       ? 'text-[#0F6B52] dark:text-[#2EB88A] border-[#0F6B52] dark:border-[#2EB88A] font-semibold'
                       : 'border-transparent hover:text-[#16201B] dark:hover:text-[#EDF2EE]'
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {badgeCount > 0 && (
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-mono tabular-nums font-bold inline-flex items-center justify-center leading-none">
+                      {badgeCount > 9 ? '9+' : badgeCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -749,6 +824,8 @@ function ChallengeAppContent() {
             }}
             onOpenCertificate={() => setCertificateOpen(true)}
             onNavigateTab={setActiveTab}
+            overdueTasksCount={overdueSummary.overdueCount}
+            firstOverdueTaskTitle={overdueSummary.firstOverdueTitle}
           />
         )}
 
@@ -758,6 +835,10 @@ function ChallengeAppContent() {
             startDate={store.profile.startDate}
             currentLog={currentDayLog}
             onLogFocusBlock={handleLogFocusBlock}
+            focusedTask={focusedTask}
+            availableTasks={availableFocusTasks}
+            onSelectFocusedTask={setFocusedTask}
+            onCompleteFocusedTask={handleCompleteFocusedTask}
           />
         )}
 
@@ -767,7 +848,9 @@ function ChallengeAppContent() {
             totalTargetFiles={store.profile.totalTargetFiles}
             onAddFile={store.addPendingFile}
             onUpdateFileStatus={store.updatePendingFileStatus}
+            onUpdateFileDetails={store.updatePendingFileDetails}
             onDeleteFile={store.deletePendingFile}
+            onStartFocusTask={handleStartFocusTask}
           />
         )}
 
@@ -813,6 +896,7 @@ function ChallengeAppContent() {
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
+            const badgeCount = item.id === 'files' ? overdueSummary.overdueCount : 0;
             return (
               <button
                 key={item.id}
@@ -824,7 +908,14 @@ function ChallengeAppContent() {
                     : 'text-[#6C7A72] dark:text-[#8CA095]'
                 }`}
               >
-                <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.3]' : 'stroke-[1.8]'}`} />
+                <span className="relative inline-flex items-center justify-center">
+                  <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.3]' : 'stroke-[1.8]'}`} />
+                  {badgeCount > 0 && (
+                    <span className="absolute -top-1.5 -left-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-mono tabular-nums font-bold flex items-center justify-center leading-none">
+                      {badgeCount > 9 ? '9+' : badgeCount}
+                    </span>
+                  )}
+                </span>
                 <span className="text-xs font-medium leading-none whitespace-nowrap">
                   {item.label}
                 </span>
@@ -834,22 +925,27 @@ function ChallengeAppContent() {
         </div>
       </nav>
 
-      {/* Account, Cloud Sync, 3-Mode Eye-Comfort Theme, Reminders, Backup Export & PWA Sheet */}
+      {/* Clean 4-Section Collapsible Settings Sheet */}
       {accountSheetOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4"
           onClick={() => setAccountSheetOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-6 space-y-5 max-h-[92vh] overflow-y-auto"
+            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-5 sm:p-6 space-y-3.5 max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="sm:hidden w-10 h-1.5 bg-[#D4DCD6] dark:bg-[#31403A] rounded-full mx-auto -mt-2" />
+            <div className="sm:hidden w-10 h-1.5 bg-[#D4DCD6] dark:bg-[#31403A] rounded-full mx-auto -mt-1.5" />
 
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-lg font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
-                الإعدادات والمزامنة والنسخ الاحتياطي
-              </h2>
+              <div>
+                <h2 className="text-lg font-bold font-display text-[#16201B] dark:text-[#EDF2EE]">
+                  الإعدادات
+                </h2>
+                <p className="text-xs text-[#6C7A72] dark:text-[#8CA095]">
+                  اختر القسم المطلوب للتحكم السريع بدون تعقيد
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setAccountSheetOpen(false)}
@@ -860,575 +956,647 @@ function ChallengeAppContent() {
               </button>
             </div>
 
-            {/* On-Phone Local Database (IndexedDB) */}
-            <div className="rounded-2xl border border-[#C3E3D6] dark:border-[#224A3C] bg-[#F5FBF8] dark:bg-[#111E19] p-4 space-y-3">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#E6F3EE] dark:bg-[#163228] text-[#0F6B52] dark:text-[#34D399] flex items-center justify-center shrink-0">
-                  <Database className="w-5 h-5" />
-                </div>
-                <div className="space-y-1 min-w-0">
-                  <p className="text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
-                    قاعدة البيانات على الهاتف (IndexedDB)
-                  </p>
-                  <p className="text-xs text-[#4E5D55] dark:text-[#9EB0A6] leading-relaxed">
-                    جميع بياناتك محفوظة في قاعدة بيانات منظمة داخل هاتفك وتعمل بدون إنترنت ودون الحاجة لتسجيل الدخول
-                    {store.phoneDbInfo.persisted ? ' · التخزين الدائم محمي.' : '.'}
-                  </p>
-                  <p className="text-[11px] font-mono tabular-nums text-[#0F6B52] dark:text-[#6EE7B7]">
-                    السجلات: {Object.keys(store.dailyLogs).length} يوم · {store.habits.length} عادة ·{' '}
-                    {store.files.length} ملف · {store.bills.length} فاتورة
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    store.exportPhoneDatabase();
-                    setDbBackupFeedback({
-                      ok: true,
-                      text: 'تم تنزيل نسخة قاعدة البيانات الكاملة (.json) على جهازك.',
-                    });
-                  }}
-                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3 text-xs font-semibold text-white hover:bg-[#0C5742] whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>حفظ قاعدة البيانات</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => dbRestoreInputRef.current?.click()}
-                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] bg-white dark:bg-[#161E1B] px-3 text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] whitespace-nowrap"
-                >
-                  <Upload className="w-3.5 h-3.5 shrink-0" />
-                  <span>استعادة نسخة</span>
-                </button>
-                <input
-                  ref={dbRestoreInputRef}
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={(e) => void handleRestoreJsonFile(e)}
-                  className="hidden"
-                />
-              </div>
-
-              {dbBackupFeedback && (
-                <p
-                  className={`text-xs leading-relaxed ${
-                    dbBackupFeedback.ok
-                      ? 'text-[#0F6B52] dark:text-[#6EE7B7]'
-                      : 'text-[#B45309] dark:text-[#FBBF24]'
-                  }`}
-                >
-                  {dbBackupFeedback.text}
-                </p>
-              )}
-            </div>
-
-            {/* Optional Cloud Sync via Google */}
-            <div className="rounded-2xl bg-[#F6F7F5] dark:bg-[#0E1412] p-4 space-y-3">
-              <div className="flex items-start gap-3">
-                {store.user ? (
-                  <Cloud className="w-5 h-5 text-[#0F6B52] dark:text-[#2EB88A] shrink-0 mt-0.5" />
-                ) : (
-                  <CloudOff className="w-5 h-5 text-[#6C7A72] shrink-0 mt-0.5" />
-                )}
-                <div className="space-y-1 min-w-0">
-                  <p className="text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
-                    {store.user ? 'المزامنة السحابية مفعلة' : 'مزامنة سحابية اختيارية (Google)'}
-                  </p>
-                  <p className="text-xs text-[#4E5D55] dark:text-[#9EB0A6] leading-relaxed">
-                    {store.user
-                      ? `متصل بحساب ${store.user.displayName || store.user.email || 'Google'} — بياناتك محفوظة على الهاتف ومزامنة سحابياً.`
-                      : 'قاعدة بيانات الهاتف تعمل تلقائياً بدون حساب، ويمكنك ربط Google اختيارياً للمزامنة مع جهاز آخر.'}
-                  </p>
-                </div>
-              </div>
-
-              {authError && (
-                <p className="text-xs text-[#B45309] dark:text-[#FBBF24]">{authError}</p>
-              )}
-
-              {store.user ? (
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={() => void handleSignOut()}
-                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] bg-white dark:bg-[#161E1B] text-sm font-medium text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>تسجيل الخروج</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={() => void handleGoogleSignIn()}
-                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F6B52] text-white text-sm font-semibold hover:bg-[#0C5742] disabled:opacity-50"
-                >
-                  <LogIn className="w-4 h-4" />
-                  <span>{authBusy ? 'جارٍ الاتصال...' : 'المزامنة بحساب Google'}</span>
-                </button>
-              )}
-            </div>
-
-            {/* Local Privacy PIN Lock Card */}
-            <div className="rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] p-4 space-y-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#EEF1EC] dark:bg-[#1E2925] text-[#0F6B52] dark:text-[#34D399] flex items-center justify-center shrink-0">
-                    <Lock className="w-4 h-4" />
+            {/* Section 1: Appearance & Smart Reminders */}
+            <div className="rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] overflow-hidden">
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenSettingsSection((s) => (s === 'appearance' ? null : 'appearance'))
+                }
+                aria-expanded={openSettingsSection === 'appearance'}
+                className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between gap-3 text-right hover:bg-[#F6F7F5] dark:hover:bg-[#1B2521] transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#EEF8F4] dark:bg-[#152B23] text-[#0F6B52] dark:text-[#34D399] flex items-center justify-center shrink-0">
+                    <Bell className="w-4 h-4" />
                   </div>
-                  <div className="space-y-0.5 min-w-0">
+                  <div className="min-w-0">
                     <p className="text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
-                      قفل الخصوصية برمز سري (PIN)
+                      المظهر والتنبيهات
                     </p>
-                    <p className="text-xs text-[#6C7A72] dark:text-[#8CA095] leading-relaxed">
-                      {pinConfig.enabled
-                        ? 'يومياتك ومحاسبتك وميزانيتك محمية برمز سري محلي من 4 أرقام.'
-                        : 'احمِ يومياتك ومحاسبتك المسائية برمز سري محلي على هاتفك.'}
+                    <p className="text-[11px] text-[#6C7A72] dark:text-[#8CA095] truncate">
+                      {themeMode === 'dark' ? 'داكن' : themeMode === 'warm' ? 'دافئ للعين' : 'فاتح'}{' '}
+                      · {reminders.enabled ? `التنبيهات مفعّلة (${effectivePostIshaTime})` : 'التنبيهات متوقفة'}
                     </p>
                   </div>
                 </div>
-              </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-[#6C7A72] transition-transform shrink-0 ${
+                    openSettingsSection === 'appearance' ? 'rotate-180 text-[#0F6B52]' : ''
+                  }`}
+                />
+              </button>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {pinConfig.enabled ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleManualLockNow}
-                      className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3 text-xs font-semibold text-white hover:bg-[#0C5742] whitespace-nowrap"
-                    >
-                      <Lock className="w-3.5 h-3.5 shrink-0" />
-                      <span>قفل الآن</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPinModalMode('setup')}
-                      className="min-h-[40px] px-3 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] whitespace-nowrap"
-                    >
-                      تغيير الرمز
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPinModalMode('disable')}
-                      className="min-h-[40px] px-3 rounded-xl border border-[#F0C8B8] dark:border-[#542D1E] text-xs font-semibold text-[#C2410C] dark:text-[#FB923C] hover:bg-[#FDF4F0] dark:hover:bg-[#241610] whitespace-nowrap"
-                    >
-                      إلغاء القفل
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setPinModalMode('setup')}
-                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3.5 text-xs font-semibold text-white hover:bg-[#0C5742]"
+              {openSettingsSection === 'appearance' && (
+                <div className="px-4 pb-4 pt-2 border-t border-[#EEF1EC] dark:border-[#23302B] space-y-4">
+                  {/* 3-Mode Eye-Comfort Theme Selector */}
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-[#4E5D55] dark:text-[#9EB0A6]">
+                      مظهر الشاشة وراحة العين
+                    </p>
+                    <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#EEF1EC] dark:bg-[#0E1412]">
+                      <button
+                        type="button"
+                        onClick={() => setThemeMode('light')}
+                        className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                          themeMode === 'light'
+                            ? 'bg-white dark:bg-[#24312C] text-[#16201B] dark:text-[#EDF2EE] shadow-xs'
+                            : 'text-[#4E5D55] dark:text-[#9EB0A6]'
+                        }`}
+                      >
+                        <Sun className="w-3.5 h-3.5" />
+                        <span>فاتح</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setThemeMode('warm')}
+                        className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                          themeMode === 'warm'
+                            ? 'bg-white text-[#92400E] shadow-xs'
+                            : 'text-[#4E5D55] dark:text-[#9EB0A6]'
+                        }`}
+                      >
+                        <Sunset className="w-3.5 h-3.5" />
+                        <span>دافئ</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setThemeMode('dark')}
+                        className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                          themeMode === 'dark'
+                            ? 'bg-[#24312C] text-[#EDF2EE] shadow-xs'
+                            : 'text-[#4E5D55] dark:text-[#9EB0A6]'
+                        }`}
+                      >
+                        <Moon className="w-3.5 h-3.5" />
+                        <span>داكن</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Smart Local Reminders & Post-Isha Accountability */}
+                  <div
+                    ref={remindersSectionRef}
+                    className="rounded-xl border border-[#C3E3D6] dark:border-[#224A3C] bg-[#F7FBF9] dark:bg-[#111D18] p-3.5 space-y-3"
                   >
-                    <Lock className="w-3.5 h-3.5 shrink-0" />
-                    <span>تفعيل الرمز السري (4 أرقام)</span>
-                  </button>
-                )}
-              </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <p className="text-xs sm:text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
+                          تنبيهات المراقب الرقمي والمحاسبة
+                        </p>
+                        <p className="text-[11px] text-[#4E5D55] dark:text-[#9EB0A6]">
+                          موعد المحاسبة اليوم:{' '}
+                          <strong className="font-mono text-[#0F6B52] dark:text-[#6EE7B7]">
+                            {effectivePostIshaTime}
+                          </strong>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleReminders()}
+                        className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          reminders.enabled
+                            ? 'bg-[#0F6B52] text-white'
+                            : 'bg-white dark:bg-[#23302B] border border-[#D4DCD6] dark:border-[#2C3A34] text-[#16201B] dark:text-[#EDF2EE]'
+                        }`}
+                      >
+                        {reminders.enabled ? (
+                          <Bell className="w-3.5 h-3.5" />
+                        ) : (
+                          <BellOff className="w-3.5 h-3.5" />
+                        )}
+                        <span>{reminders.enabled ? 'مفعّلة' : 'تفعيل'}</span>
+                      </button>
+                    </div>
 
-              {pinConfig.enabled && (
-                <div className="pt-2.5 border-t border-[#EEF1EC] dark:border-[#23302B] space-y-1.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <label
-                      htmlFor="pin-timeout-select"
-                      className="text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6]"
-                    >
-                      القفل التلقائي بعد الخمول
-                    </label>
-                    <select
-                      id="pin-timeout-select"
-                      value={pinConfig.autoLockMinutes}
-                      onChange={(e) => {
-                        const mins = Number(e.target.value) as AutoLockTimeoutMinutes;
-                        handleUpdatePinConfig({ ...pinConfig, autoLockMinutes: mins });
-                      }}
-                      className="min-h-[38px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] focus:outline-none focus:border-[#0F6B52]"
-                    >
-                      {AUTO_LOCK_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <p className="text-[11px] text-[#6C7A72] dark:text-[#8CA095] leading-relaxed">
-                    لن يُطلب الرمز مجدداً عند تحديث الصفحة أو الرجوع السريع خلال هذه المهلة.
-                  </p>
-                </div>
-              )}
-            </div>
+                    {notifStatus === 'denied' && (
+                      <p className="text-xs text-[#B45309] dark:text-[#FBBF24]">
+                        تم رفض إذن الإشعارات في المتصفح — يمكنك السماح به من إعدادات الموقع.
+                      </p>
+                    )}
 
-            {/* Challenge Start Date Setting */}
-            <div className="rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] p-4 flex items-center justify-between gap-3">
-              <div className="space-y-0.5 min-w-0">
-                <p className="text-sm font-semibold text-[#16201B] dark:text-[#EDF2EE] inline-flex items-center gap-1.5">
-                  <Calendar className="w-4 h-4 text-[#0F6B52] dark:text-[#2EB88A] shrink-0" />
-                  <span>تاريخ بداية التحدي</span>
-                </p>
-                <p className="text-xs text-[#6C7A72] dark:text-[#8CA095]">
-                  يُحسب اليوم الحالي والتواريخ تلقائياً انطلاقاً من هذا التاريخ
-                </p>
-              </div>
-              <input
-                type="date"
-                value={store.profile.startDate}
-                onChange={(e) => void store.updateStartDate(e.target.value)}
-                aria-label="تاريخ بداية التحدي"
-                className="min-h-[42px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs sm:text-sm font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE] focus:outline-none focus:border-[#0F6B52] shrink-0"
-              />
-            </div>
-
-            {/* 3-Mode Eye-Comfort Theme Selector */}
-            <div className="rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] p-4 space-y-3">
-              <div className="space-y-0.5">
-                <p className="text-sm font-semibold text-[#16201B] dark:text-[#EDF2EE]">
-                  مظهر الشاشة وراحة العين
-                </p>
-                <p className="text-xs text-[#6C7A72] dark:text-[#8CA095]">
-                  اختر الفلتر الدافئ أو الداكن لتقليل الضوء الأزرق وإجهاد العين
-                </p>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#EEF1EC] dark:bg-[#0E1412]">
-                <button
-                  type="button"
-                  onClick={() => setThemeMode('light')}
-                  className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    themeMode === 'light'
-                      ? 'bg-white dark:bg-[#24312C] text-[#16201B] dark:text-[#EDF2EE] shadow-xs'
-                      : 'text-[#4E5D55] dark:text-[#9EB0A6]'
-                  }`}
-                >
-                  <Sun className="w-3.5 h-3.5" />
-                  <span>فاتح</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setThemeMode('warm')}
-                  className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    themeMode === 'warm'
-                      ? 'bg-white text-[#92400E] shadow-xs'
-                      : 'text-[#4E5D55] dark:text-[#9EB0A6]'
-                  }`}
-                >
-                  <Sunset className="w-3.5 h-3.5" />
-                  <span>دافئ للعين</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setThemeMode('dark')}
-                  className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    themeMode === 'dark'
-                      ? 'bg-[#24312C] text-[#EDF2EE] shadow-xs'
-                      : 'text-[#4E5D55] dark:text-[#9EB0A6]'
-                  }`}
-                >
-                  <Moon className="w-3.5 h-3.5" />
-                  <span>داكن</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Smart Local Reminders & Post-Isha Digital Monitor Accountability */}
-            <div
-              ref={remindersSectionRef}
-              className="rounded-2xl border border-[#C3E3D6] dark:border-[#224A3C] bg-[#F7FBF9] dark:bg-[#111D18] p-4 space-y-4"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <p className="text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
-                    تنبيهات المراقب الرقمي والمحاسبة
-                  </p>
-                  <p className="text-xs text-[#4E5D55] dark:text-[#9EB0A6]">
-                    إشعارات (Notification) لمتابعة التزامك وتذكيرك بمحاسبة المساء بعد العشاء
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleToggleReminders()}
-                  className={`min-h-[42px] inline-flex items-center gap-1.5 px-3.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    reminders.enabled
-                      ? 'bg-[#0F6B52] text-white'
-                      : 'bg-white dark:bg-[#23302B] border border-[#D4DCD6] dark:border-[#2C3A34] text-[#16201B] dark:text-[#EDF2EE]'
-                  }`}
-                >
-                  {reminders.enabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
-                  <span>{reminders.enabled ? 'مفعّلة' : 'تفعيل الإشعارات'}</span>
-                </button>
-              </div>
-
-              {notifStatus === 'denied' && (
-                <p className="text-xs text-[#B45309] dark:text-[#FBBF24]">
-                  تم رفض إذن الإشعارات في المتصفح — يمكنك السماح به من إعدادات الموقع ليصلك تنبيه العشاء.
-                </p>
-              )}
-
-              {/* Dynamic Post-Isha Prayer Schedule & Accountability Setting */}
-              <div className="rounded-xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-3.5 space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <p className="text-xs sm:text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
-                      تنبيه المحاسبة المسائية بعد صلاة العشاء
-                    </p>
-                    <p className="text-[11px] sm:text-xs text-[#6C7A72] dark:text-[#8CA095] leading-relaxed">
-                      يتكيّف تلقائياً مع تغيّر وقت العشاء في مدينتك طوال فصول السنة (موعد اليوم:{' '}
-                      <strong className="font-mono text-[#0F6B52] dark:text-[#6EE7B7]">
-                        {effectivePostIshaTime}
-                      </strong>
-                      ).
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={reminders.postIshaEnabled}
-                    onChange={(e) =>
-                      setReminders((prev) => ({ ...prev, postIshaEnabled: e.target.checked }))
-                    }
-                    aria-label="تفعيل تنبيه المحاسبة بعد العشاء"
-                    className="mt-1 h-5 w-5 accent-[#0F6B52] shrink-0 cursor-pointer"
-                  />
-                </div>
-
-                {/* Auto Prayer Time Toggle + City Selector */}
-                <div className="space-y-2.5 pt-2 border-t border-[#EEF1EC] dark:border-[#23302B]">
-                  <label className="flex items-center justify-between gap-2 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE] cursor-pointer">
-                    <span>حساب تلقائي بعد صلاة العشاء حسب المدينة</span>
-                    <input
-                      type="checkbox"
-                      checked={reminders.autoIshaByCity}
-                      onChange={(e) =>
-                        setReminders((prev) => ({ ...prev, autoIshaByCity: e.target.checked }))
-                      }
-                      className="h-4 w-4 accent-[#0F6B52] shrink-0"
-                    />
-                  </label>
-
-                  {reminders.autoIshaByCity ? (
-                    <div className="space-y-2">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <select
-                          aria-label="اختر مدينتك لحساب وقت العشاء"
-                          value={reminders.cityId}
-                          onChange={(e) =>
-                            setReminders((prev) => ({ ...prev, cityId: e.target.value }))
-                          }
-                          className="min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]"
-                        >
-                          {reminders.cityId === 'gps' && (
-                            <option value="gps">موقعي الحالي (GPS)</option>
-                          )}
-                          {PRESET_CITIES.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} — {c.country}
-                            </option>
-                          ))}
-                        </select>
-
-                        <select
-                          aria-label="مدة الانتظار بعد أذان العشاء"
-                          value={reminders.postIshaOffsetMin}
+                    <div className="space-y-2.5 pt-2 border-t border-[#DCEAE3] dark:border-[#1E3B30]">
+                      <label className="flex items-center justify-between gap-2 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE] cursor-pointer">
+                        <span>حساب تلقائي بعد صلاة العشاء حسب المدينة</span>
+                        <input
+                          type="checkbox"
+                          checked={reminders.autoIshaByCity}
                           onChange={(e) =>
                             setReminders((prev) => ({
                               ...prev,
-                              postIshaOffsetMin: Number(e.target.value),
+                              autoIshaByCity: e.target.checked,
                             }))
                           }
-                          className="min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]"
-                        >
-                          <option value={10}>بعد العشاء بـ 10 دقائق</option>
-                          <option value={15}>بعد العشاء بـ 15 دقيقة</option>
-                          <option value={20}>بعد العشاء بـ 20 دقيقة</option>
-                          <option value={30}>بعد العشاء بـ 30 دقيقة</option>
-                        </select>
-                      </div>
+                          className="h-4 w-4 accent-[#0F6B52] shrink-0"
+                        />
+                      </label>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#4E5D55] dark:text-[#9EB0A6]">
-                        <span className="font-mono tabular-nums">
-                          العشاء اليوم: {dailyPrayerTimes.isha} · التنبيه: {effectivePostIshaTime}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleDetectGpsForPrayer}
-                          className="inline-flex items-center gap-1 font-semibold text-[#0F6B52] dark:text-[#34D399] hover:underline"
-                        >
-                          <MapPin className="w-3.5 h-3.5 shrink-0" />
-                          <span>استخدام موقعي (GPS)</span>
-                        </button>
-                      </div>
-                      {geoStatus && (
-                        <p className="text-[11px] text-[#0F6B52] dark:text-[#6EE7B7]">{geoStatus}</p>
+                      {reminders.autoIshaByCity ? (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <select
+                              aria-label="اختر مدينتك لحساب وقت العشاء"
+                              value={reminders.cityId}
+                              onChange={(e) =>
+                                setReminders((prev) => ({ ...prev, cityId: e.target.value }))
+                              }
+                              className="min-h-[38px] rounded-xl bg-white dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]"
+                            >
+                              {reminders.cityId === 'gps' && (
+                                <option value="gps">موقعي الحالي (GPS)</option>
+                              )}
+                              {PRESET_CITIES.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name} — {c.country}
+                                </option>
+                              ))}
+                            </select>
+
+                            <select
+                              aria-label="مدة الانتظار بعد أذان العشاء"
+                              value={reminders.postIshaOffsetMin}
+                              onChange={(e) =>
+                                setReminders((prev) => ({
+                                  ...prev,
+                                  postIshaOffsetMin: Number(e.target.value),
+                                }))
+                              }
+                              className="min-h-[38px] rounded-xl bg-white dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]"
+                            >
+                              <option value={10}>بعد العشاء بـ 10 د</option>
+                              <option value={15}>بعد العشاء بـ 15 د</option>
+                              <option value={20}>بعد العشاء بـ 20 د</option>
+                              <option value={30}>بعد العشاء بـ 30 د</option>
+                            </select>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#4E5D55] dark:text-[#9EB0A6]">
+                            <span className="font-mono tabular-nums">
+                              العشاء: {dailyPrayerTimes.isha} · التنبيه: {effectivePostIshaTime}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleDetectGpsForPrayer}
+                              className="inline-flex items-center gap-1 font-semibold text-[#0F6B52] dark:text-[#34D399] hover:underline"
+                            >
+                              <MapPin className="w-3.5 h-3.5 shrink-0" />
+                              <span>موقعي (GPS)</span>
+                            </button>
+                          </div>
+                          {geoStatus && (
+                            <p className="text-[11px] text-[#0F6B52] dark:text-[#6EE7B7]">
+                              {geoStatus}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <label className="flex items-center justify-between gap-2 text-xs text-[#4E5D55] dark:text-[#9EB0A6]">
+                          <span>وقت المحاسبة اليدوي</span>
+                          <input
+                            type="time"
+                            value={reminders.postIshaTime}
+                            onChange={(e) =>
+                              setReminders((prev) => ({
+                                ...prev,
+                                postIshaTime: e.target.value,
+                                eveningTime: e.target.value,
+                              }))
+                            }
+                            className="min-h-[38px] rounded-xl bg-white dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
+                          />
+                        </label>
                       )}
+
+                      {/* Morning Anchor + Breakfast + Midday */}
+                      <div className="space-y-2 pt-2 border-t border-[#DCEAE3] dark:border-[#1E3B30]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]">
+                            <Sunrise className="w-3.5 h-3.5 text-[#0F6B52] dark:text-[#34D399] shrink-0" />
+                            <span>تذكير العادة الصباحية الأساسية</span>
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={reminders.morningAnchorEnabled}
+                            onChange={(e) =>
+                              setReminders((prev) => ({
+                                ...prev,
+                                morningAnchorEnabled: e.target.checked,
+                              }))
+                            }
+                            className="h-4 w-4 accent-[#0F6B52] shrink-0"
+                          />
+                        </div>
+
+                        {reminders.morningAnchorEnabled && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <select
+                              aria-label="العادة الأساسية للتذكير الصباحي"
+                              value={reminders.morningAnchorHabitId}
+                              onChange={(e) =>
+                                setReminders((prev) => ({
+                                  ...prev,
+                                  morningAnchorHabitId: e.target.value,
+                                }))
+                              }
+                              className="min-h-[38px] rounded-xl bg-white dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]"
+                            >
+                              <option value="">تلقائي (أول عادة صباحية)</option>
+                              {store.habits.map((h) => (
+                                <option key={h.id} value={h.id}>
+                                  {h.title}
+                                </option>
+                              ))}
+                            </select>
+
+                            <input
+                              type="time"
+                              aria-label="وقت تذكير الصباح الباكر"
+                              value={reminders.morningAnchorTime}
+                              onChange={(e) =>
+                                setReminders((prev) => ({
+                                  ...prev,
+                                  morningAnchorTime: e.target.value,
+                                }))
+                              }
+                              className="min-h-[38px] rounded-xl bg-white dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
+                            />
+                          </div>
+                        )}
+
+                        <label className="flex items-center justify-between gap-2 text-xs text-[#4E5D55] dark:text-[#9EB0A6]">
+                          <span>تذكير الفطور قبل القهوة</span>
+                          <input
+                            type="time"
+                            value={reminders.breakfastTime}
+                            onChange={(e) =>
+                              setReminders((prev) => ({ ...prev, breakfastTime: e.target.value }))
+                            }
+                            className="min-h-[36px] rounded-xl bg-white dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2 text-xs font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
+                          />
+                        </label>
+
+                        <label className="flex items-center justify-between gap-2 text-xs text-[#4E5D55] dark:text-[#9EB0A6] cursor-pointer">
+                          <span>تنبيه منتصف اليوم (14:30) عند تراجع الالتزام</span>
+                          <input
+                            type="checkbox"
+                            checked={reminders.middayCheckEnabled}
+                            onChange={(e) =>
+                              setReminders((prev) => ({
+                                ...prev,
+                                middayCheckEnabled: e.target.checked,
+                              }))
+                            }
+                            className="h-4 w-4 accent-[#0F6B52] shrink-0"
+                          />
+                        </label>
+                      </div>
                     </div>
-                  ) : (
-                    <label className="block space-y-1">
-                      <span className="block text-[11px] font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
-                        وقت المحاسبة بعد العشاء (يدوي)
-                      </span>
-                      <input
-                        type="time"
-                        value={reminders.postIshaTime}
-                        onChange={(e) =>
-                          setReminders((prev) => ({
-                            ...prev,
-                            postIshaTime: e.target.value,
-                            eveningTime: e.target.value,
-                          }))
-                        }
-                        className="w-full min-h-[42px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-sm font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
-                      />
-                    </label>
-                  )}
-                </div>
 
-                {/* Smart Morning Single-Habit Priority Reminder */}
-                <div className="space-y-2 pt-2.5 border-t border-[#EEF1EC] dark:border-[#23302B]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#16201B] dark:text-[#EDF2EE]">
-                      <Sunrise className="w-4 h-4 text-[#0F6B52] dark:text-[#34D399] shrink-0" />
-                      <span>تذكير الصباح الباكر بعادة واحدة أساسية</span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={reminders.morningAnchorEnabled}
-                      onChange={(e) =>
-                        setReminders((prev) => ({
-                          ...prev,
-                          morningAnchorEnabled: e.target.checked,
-                        }))
-                      }
-                      className="h-4 w-4 accent-[#0F6B52] shrink-0"
-                    />
-                  </div>
-
-                  {reminders.morningAnchorEnabled && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <select
-                        aria-label="العادة الأساسية للتذكير الصباحي"
-                        value={reminders.morningAnchorHabitId}
-                        onChange={(e) =>
-                          setReminders((prev) => ({
-                            ...prev,
-                            morningAnchorHabitId: e.target.value,
-                          }))
-                        }
-                        className="min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]"
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleTestNotification()}
+                        className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3 text-xs font-semibold text-white hover:bg-[#0C5742] whitespace-nowrap"
                       >
-                        <option value="">تلقائي (أول عادة صباحية)</option>
-                        {store.habits.map((h) => (
-                          <option key={h.id} value={h.id}>
-                            {h.title}
-                          </option>
-                        ))}
-                      </select>
-
-                      <input
-                        type="time"
-                        aria-label="وقت تذكير الصباح الباكر"
-                        value={reminders.morningAnchorTime}
-                        onChange={(e) =>
-                          setReminders((prev) => ({
-                            ...prev,
-                            morningAnchorTime: e.target.value,
-                          }))
-                        }
-                        className="min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-sm font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
-                      />
+                        <Bell className="w-3.5 h-3.5 shrink-0" />
+                        <span>تجربة إشعار الآن</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountSheetOpen(false);
+                          setAccountabilityOpen(true);
+                        }}
+                        className="min-h-[40px] px-3 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] bg-white dark:bg-[#161E1B] text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] whitespace-nowrap"
+                      >
+                        فتح المحاسبة
+                      </button>
                     </div>
-                  )}
+
+                    {testNotifFeedback && (
+                      <p className="text-xs text-[#0F6B52] dark:text-[#6EE7B7] leading-relaxed">
+                        {testNotifFeedback}
+                      </p>
+                    )}
+                  </div>
                 </div>
-
-                {/* Breakfast & Midday Check */}
-                <div className="space-y-2 pt-2.5 border-t border-[#EEF1EC] dark:border-[#23302B]">
-                  <label className="flex items-center justify-between gap-2 text-xs text-[#4E5D55] dark:text-[#9EB0A6]">
-                    <span>تذكير الفطور قبل القهوة</span>
-                    <input
-                      type="time"
-                      value={reminders.breakfastTime}
-                      onChange={(e) =>
-                        setReminders((prev) => ({ ...prev, breakfastTime: e.target.value }))
-                      }
-                      className="min-h-[38px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE]"
-                    />
-                  </label>
-
-                  <label className="flex items-center justify-between gap-2 text-xs text-[#4E5D55] dark:text-[#9EB0A6] cursor-pointer">
-                    <span>تنبيه المراقب الرقمي منتصف اليوم (14:30) عند تراجع الالتزام</span>
-                    <input
-                      type="checkbox"
-                      checked={reminders.middayCheckEnabled}
-                      onChange={(e) =>
-                        setReminders((prev) => ({ ...prev, middayCheckEnabled: e.target.checked }))
-                      }
-                      className="h-4 w-4 accent-[#0F6B52] shrink-0"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleTestNotification()}
-                  className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3.5 text-xs font-semibold text-white hover:bg-[#0C5742] whitespace-nowrap"
-                >
-                  <Bell className="w-3.5 h-3.5 shrink-0" />
-                  <span>تجربة إشعار المحاسبة الآن</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAccountSheetOpen(false);
-                    setAccountabilityOpen(true);
-                  }}
-                  className="min-h-[42px] px-3.5 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] bg-white dark:bg-[#161E1B] text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] whitespace-nowrap"
-                >
-                  فتح المحاسبة الآن
-                </button>
-              </div>
-
-              {testNotifFeedback && (
-                <p className="text-xs text-[#0F6B52] dark:text-[#6EE7B7] leading-relaxed">
-                  {testNotifFeedback}
-                </p>
               )}
             </div>
 
-            {/* Export Excel / CSV Backup */}
-            <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] p-4">
-              <div className="space-y-0.5">
-                <p className="text-sm font-semibold text-[#16201B] dark:text-[#EDF2EE]">
-                  نسخة احتياطية (Excel / CSV)
-                </p>
-                <p className="text-xs text-[#6C7A72] dark:text-[#8CA095]">
-                  تصدير الأيام، الملفات، الفواتير، والمراجعات الأسبوعية
-                </p>
-              </div>
+            {/* Section 2: Privacy & PIN Lock */}
+            <div className="rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] overflow-hidden">
               <button
                 type="button"
-                onClick={handleExportCsv}
-                className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] px-3.5 text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] whitespace-nowrap shrink-0"
+                onClick={() =>
+                  setOpenSettingsSection((s) => (s === 'privacy' ? null : 'privacy'))
+                }
+                aria-expanded={openSettingsSection === 'privacy'}
+                className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between gap-3 text-right hover:bg-[#F6F7F5] dark:hover:bg-[#1B2521] transition-colors"
               >
-                <Download className="w-4 h-4 shrink-0" />
-                <span>تصدير CSV</span>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#EEF1EC] dark:bg-[#1E2925] text-[#0F6B52] dark:text-[#34D399] flex items-center justify-center shrink-0">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
+                      الخصوصية والرمز السري (PIN)
+                    </p>
+                    <p className="text-[11px] text-[#6C7A72] dark:text-[#8CA095] truncate">
+                      {pinConfig.enabled ? 'مفعّل · محمي برمز من 4 أرقام' : 'غير مفعّل'}
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-[#6C7A72] transition-transform shrink-0 ${
+                    openSettingsSection === 'privacy' ? 'rotate-180 text-[#0F6B52]' : ''
+                  }`}
+                />
               </button>
+
+              {openSettingsSection === 'privacy' && (
+                <div className="px-4 pb-4 pt-3 border-t border-[#EEF1EC] dark:border-[#23302B] space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {pinConfig.enabled ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleManualLockNow}
+                          className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3 text-xs font-semibold text-white hover:bg-[#0C5742] whitespace-nowrap"
+                        >
+                          <Lock className="w-3.5 h-3.5 shrink-0" />
+                          <span>قفل الآن</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPinModalMode('setup')}
+                          className="min-h-[40px] px-3 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] whitespace-nowrap"
+                        >
+                          تغيير الرمز
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPinModalMode('disable')}
+                          className="min-h-[40px] px-3 rounded-xl border border-[#F0C8B8] dark:border-[#542D1E] text-xs font-semibold text-[#C2410C] dark:text-[#FB923C] hover:bg-[#FDF4F0] dark:hover:bg-[#241610] whitespace-nowrap"
+                        >
+                          إلغاء القفل
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPinModalMode('setup')}
+                        className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3.5 text-xs font-semibold text-white hover:bg-[#0C5742]"
+                      >
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        <span>تفعيل الرمز السري (4 أرقام)</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {pinConfig.enabled && (
+                    <div className="pt-2 border-t border-[#EEF1EC] dark:border-[#23302B] space-y-1.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <label
+                          htmlFor="pin-timeout-select"
+                          className="text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6]"
+                        >
+                          القفل التلقائي بعد الخمول
+                        </label>
+                        <select
+                          id="pin-timeout-select"
+                          value={pinConfig.autoLockMinutes}
+                          onChange={(e) => {
+                            const mins = Number(e.target.value) as AutoLockTimeoutMinutes;
+                            handleUpdatePinConfig({ ...pinConfig, autoLockMinutes: mins });
+                          }}
+                          className="min-h-[38px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE]"
+                        >
+                          {AUTO_LOCK_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <p className="text-[11px] text-[#6C7A72] dark:text-[#8CA095] leading-relaxed">
+                        لن يُطلب الرمز مجدداً عند تحديث الصفحة أو الرجوع السريع خلال هذه المهلة.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* Smartphone Home-Screen Install */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs font-semibold text-[#4E5D55] dark:text-[#9EB0A6]">
-                  تثبيت كتطبيق هاتف مستقل (PWA)
-                </span>
-                <PWAInstallButton compact />
-              </div>
-              <p className="text-xs text-[#6C7A72] dark:text-[#8CA095] leading-relaxed">
-                يمكنك فتح هذا التطبيق من متصفح هاتفك وإضافته إلى الشاشة الرئيسية ليعمل بدون شريط المتصفح وحتى بدون إنترنت.
-              </p>
+            {/* Section 3: Challenge Date, CSV & PWA Install */}
+            <div className="rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] overflow-hidden">
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenSettingsSection((s) => (s === 'challenge' ? null : 'challenge'))
+                }
+                aria-expanded={openSettingsSection === 'challenge'}
+                className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between gap-3 text-right hover:bg-[#F6F7F5] dark:hover:bg-[#1B2521] transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#EEF1EC] dark:bg-[#1E2925] text-[#0F6B52] dark:text-[#34D399] flex items-center justify-center shrink-0">
+                    <Calendar className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
+                      إعدادات التحدي والتطبيق
+                    </p>
+                    <p className="text-[11px] text-[#6C7A72] dark:text-[#8CA095] font-mono tabular-nums truncate">
+                      بداية التحدي: {store.profile.startDate} · تثبيت وتصدير CSV
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-[#6C7A72] transition-transform shrink-0 ${
+                    openSettingsSection === 'challenge' ? 'rotate-180 text-[#0F6B52]' : ''
+                  }`}
+                />
+              </button>
+
+              {openSettingsSection === 'challenge' && (
+                <div className="px-4 pb-4 pt-3 border-t border-[#EEF1EC] dark:border-[#23302B] space-y-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE]">
+                        تاريخ بداية التحدي
+                      </p>
+                      <p className="text-[11px] text-[#6C7A72] dark:text-[#8CA095]">
+                        تُحسب الأيام تلقائياً انطلاقاً منه
+                      </p>
+                    </div>
+                    <input
+                      type="date"
+                      value={store.profile.startDate}
+                      onChange={(e) => void store.updateStartDate(e.target.value)}
+                      aria-label="تاريخ بداية التحدي"
+                      className="min-h-[40px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-mono tabular-nums text-[#16201B] dark:text-[#EDF2EE] shrink-0"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-[#EEF1EC] dark:border-[#23302B]">
+                    <span className="text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE]">
+                      تصدير سجل التحدي (Excel / CSV)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleExportCsv}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] px-3 text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] whitespace-nowrap shrink-0"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>تصدير CSV</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-[#EEF1EC] dark:border-[#23302B]">
+                    <span className="text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE]">
+                      تثبيت على الشاشة الرئيسية (PWA)
+                    </span>
+                    <PWAInstallButton compact />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Section 4: Phone Database Backup & Optional Cloud Sync */}
+            <div className="rounded-2xl border border-[#E4E7E2] dark:border-[#25312C] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setOpenSettingsSection((s) => (s === 'data' ? null : 'data'))}
+                aria-expanded={openSettingsSection === 'data'}
+                className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between gap-3 text-right hover:bg-[#F6F7F5] dark:hover:bg-[#1B2521] transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#EEF8F4] dark:bg-[#152B23] text-[#0F6B52] dark:text-[#34D399] flex items-center justify-center shrink-0">
+                    <Database className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#16201B] dark:text-[#EDF2EE]">
+                      النسخ الاحتياطي والمزامنة السحابية
+                    </p>
+                    <p className="text-[11px] text-[#6C7A72] dark:text-[#8CA095] truncate">
+                      {store.user ? 'مزامنة Google مفعّلة · محفوظ محلياً' : 'حفظ محلي على الهاتف · نسخة JSON'}
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-[#6C7A72] transition-transform shrink-0 ${
+                    openSettingsSection === 'data' ? 'rotate-180 text-[#0F6B52]' : ''
+                  }`}
+                />
+              </button>
+
+              {openSettingsSection === 'data' && (
+                <div className="px-4 pb-4 pt-3 border-t border-[#EEF1EC] dark:border-[#23302B] space-y-3.5">
+                  {/* On-Phone Local Database (IndexedDB) */}
+                  <div className="rounded-xl border border-[#C3E3D6] dark:border-[#224A3C] bg-[#F5FBF8] dark:bg-[#111E19] p-3.5 space-y-2.5">
+                    <div className="space-y-1">
+                      <p className="text-xs font-bold text-[#16201B] dark:text-[#EDF2EE]">
+                        قاعدة البيانات على الهاتف (تتضمن المهام الذكية)
+                      </p>
+                      <p className="text-[11px] font-mono tabular-nums text-[#0F6B52] dark:text-[#6EE7B7]">
+                        {Object.keys(store.dailyLogs).length} يوم · {store.habits.length} عادة ·{' '}
+                        {store.files.length} مهمة · {store.bills.length} فاتورة
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          store.exportPhoneDatabase();
+                          setDbBackupFeedback({
+                            ok: true,
+                            text: 'تم تنزيل نسخة قاعدة البيانات الكاملة (.json) شاملة المهام الذكية.',
+                          });
+                        }}
+                        className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F6B52] px-3 text-xs font-semibold text-white hover:bg-[#0C5742] whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5 shrink-0" />
+                        <span>حفظ نسخة</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => dbRestoreInputRef.current?.click()}
+                        className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] bg-white dark:bg-[#161E1B] px-3 text-xs font-semibold text-[#16201B] dark:text-[#EDF2EE] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925] whitespace-nowrap"
+                      >
+                        <Upload className="w-3.5 h-3.5 shrink-0" />
+                        <span>استعادة نسخة</span>
+                      </button>
+                      <input
+                        ref={dbRestoreInputRef}
+                        type="file"
+                        accept="application/json,.json"
+                        onChange={(e) => void handleRestoreJsonFile(e)}
+                        className="hidden"
+                      />
+                    </div>
+
+                    {dbBackupFeedback && (
+                      <p
+                        className={`text-xs leading-relaxed ${
+                          dbBackupFeedback.ok
+                            ? 'text-[#0F6B52] dark:text-[#6EE7B7]'
+                            : 'text-[#B45309] dark:text-[#FBBF24]'
+                        }`}
+                      >
+                        {dbBackupFeedback.text}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Optional Cloud Sync via Google */}
+                  <div className="rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] p-3.5 space-y-2.5">
+                    <div className="flex items-start gap-2.5">
+                      {store.user ? (
+                        <Cloud className="w-4 h-4 text-[#0F6B52] dark:text-[#2EB88A] shrink-0 mt-0.5" />
+                      ) : (
+                        <CloudOff className="w-4 h-4 text-[#6C7A72] shrink-0 mt-0.5" />
+                      )}
+                      <div className="space-y-0.5 min-w-0">
+                        <p className="text-xs font-bold text-[#16201B] dark:text-[#EDF2EE]">
+                          {store.user ? 'المزامنة السحابية مفعلة' : 'مزامنة سحابية اختيارية (Google)'}
+                        </p>
+                        <p className="text-[11px] text-[#4E5D55] dark:text-[#9EB0A6] leading-relaxed">
+                          {store.user
+                            ? `متصل بحساب ${store.user.displayName || store.user.email || 'Google'}`
+                            : 'اربط حساب Google اختيارياً للمزامنة مع جهاز آخر.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {authError && (
+                      <p className="text-xs text-[#B45309] dark:text-[#FBBF24]">{authError}</p>
+                    )}
+
+                    {store.user ? (
+                      <button
+                        type="button"
+                        disabled={authBusy}
+                        onClick={() => void handleSignOut()}
+                        className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#D4DCD6] dark:border-[#2C3A34] bg-white dark:bg-[#161E1B] text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>تسجيل الخروج</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={authBusy}
+                        onClick={() => void handleGoogleSignIn()}
+                        className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F6B52] text-white text-xs font-semibold hover:bg-[#0C5742] disabled:opacity-50"
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        <span>{authBusy ? 'جارٍ الاتصال...' : 'المزامنة بحساب Google'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

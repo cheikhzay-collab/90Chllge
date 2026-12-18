@@ -32,6 +32,7 @@ export interface TaskUrgencyEvaluation {
 }
 
 const STORAGE_KEY = 'challenge_90_smart_tasks_meta_v1';
+export const SMART_TASKS_UPDATED_EVENT = 'challenge90:smart-tasks-updated';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * DAY_MS;
 
@@ -89,37 +90,40 @@ function formatOverdueWeeksArabic(weeks: number): string {
   return `متأخرة بـ ${weeks} أسبوعاً`;
 }
 
+export function sanitizeSmartTasksMetaMap(raw: unknown): Record<string, SmartTaskMeta> {
+  if (!raw || typeof raw !== 'object') return {};
+  const clean: Record<string, SmartTaskMeta> = {};
+  for (const [id, item] of Object.entries(raw as Record<string, Partial<SmartTaskMeta>>)) {
+    if (!id || !item || typeof item !== 'object') continue;
+    clean[id] = {
+      cadence: item.cadence === 'weekly' ? 'weekly' : 'daily',
+      createdAtMs:
+        typeof item.createdAtMs === 'number' && Number.isFinite(item.createdAtMs)
+          ? item.createdAtMs
+          : startOfLocalDay(Date.now()),
+      lastCompletedAtMs:
+        typeof item.lastCompletedAtMs === 'number' && Number.isFinite(item.lastCompletedAtMs)
+          ? item.lastCompletedAtMs
+          : null,
+      previousCompletedAtMs:
+        typeof item.previousCompletedAtMs === 'number' &&
+        Number.isFinite(item.previousCompletedAtMs)
+          ? item.previousCompletedAtMs
+          : null,
+      completedCount:
+        typeof item.completedCount === 'number' && Number.isFinite(item.completedCount)
+          ? Math.max(0, Math.floor(item.completedCount))
+          : 0,
+    };
+  }
+  return clean;
+}
+
 export function loadSmartTasksMeta(): Record<string, SmartTaskMeta> {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, Partial<SmartTaskMeta>>;
-    if (!parsed || typeof parsed !== 'object') return {};
-    const clean: Record<string, SmartTaskMeta> = {};
-    for (const [id, item] of Object.entries(parsed)) {
-      if (!item || typeof item !== 'object') continue;
-      clean[id] = {
-        cadence: item.cadence === 'weekly' ? 'weekly' : 'daily',
-        createdAtMs:
-          typeof item.createdAtMs === 'number' && Number.isFinite(item.createdAtMs)
-            ? item.createdAtMs
-            : startOfLocalDay(Date.now()),
-        lastCompletedAtMs:
-          typeof item.lastCompletedAtMs === 'number' && Number.isFinite(item.lastCompletedAtMs)
-            ? item.lastCompletedAtMs
-            : null,
-        previousCompletedAtMs:
-          typeof item.previousCompletedAtMs === 'number' &&
-          Number.isFinite(item.previousCompletedAtMs)
-            ? item.previousCompletedAtMs
-            : null,
-        completedCount:
-          typeof item.completedCount === 'number' && Number.isFinite(item.completedCount)
-            ? Math.max(0, Math.floor(item.completedCount))
-            : 0,
-      };
-    }
-    return clean;
+    return sanitizeSmartTasksMetaMap(JSON.parse(raw));
   } catch {
     return {};
   }
@@ -130,6 +134,9 @@ export function saveSmartTasksMeta(map: Record<string, SmartTaskMeta>): void {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
   } catch {
     // ignore storage quota errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SMART_TASKS_UPDATED_EVENT));
   }
 }
 
@@ -145,6 +152,65 @@ export function createDefaultTaskMeta(
     previousCompletedAtMs: null,
     completedCount: alreadyCompleted ? 1 : 0,
   };
+}
+
+export function markSmartTaskCompleted(
+  taskId: string,
+  fallbackCadence: TaskCadence = 'daily'
+): void {
+  const now = Date.now();
+  const map = loadSmartTasksMeta();
+  const current = map[taskId] ?? createDefaultTaskMeta(fallbackCadence, false, now);
+  const urgency = evaluateTaskUrgency(current, now);
+  if (urgency.isDoneForCurrentCycle) return;
+  map[taskId] = {
+    ...current,
+    previousCompletedAtMs: current.lastCompletedAtMs,
+    lastCompletedAtMs: now,
+    completedCount: current.completedCount + 1,
+  };
+  saveSmartTasksMeta(map);
+}
+
+export interface OverdueTasksSummary {
+  overdueCount: number;
+  urgentCount: number;
+  pendingCount: number;
+  firstOverdueTitle: string | null;
+}
+
+export function computeOverdueTasksSummary(
+  files: { id: string; title: string; category: string; status: string }[],
+  metaMap: Record<string, SmartTaskMeta>,
+  nowMs = Date.now()
+): OverdueTasksSummary {
+  let overdueCount = 0;
+  let urgentCount = 0;
+  let pendingCount = 0;
+  let topOverdueScore = -1;
+  let firstOverdueTitle: string | null = null;
+
+  for (const file of files) {
+    const inferred: TaskCadence =
+      file.category && file.category.includes('أسبوع') ? 'weekly' : 'daily';
+    const meta =
+      metaMap[file.id] ?? createDefaultTaskMeta(inferred, file.status === 'completed', nowMs);
+    const urgency = evaluateTaskUrgency(meta, nowMs);
+    if (!urgency.isDoneForCurrentCycle) {
+      pendingCount += 1;
+      if (urgency.status === 'overdue') {
+        overdueCount += 1;
+        if (urgency.priorityScore > topOverdueScore) {
+          topOverdueScore = urgency.priorityScore;
+          firstOverdueTitle = file.title;
+        }
+      } else if (urgency.status === 'urgent') {
+        urgentCount += 1;
+      }
+    }
+  }
+
+  return { overdueCount, urgentCount, pendingCount, firstOverdueTitle };
 }
 
 export function evaluateTaskUrgency(

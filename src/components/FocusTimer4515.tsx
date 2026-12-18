@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
+  CheckCircle2,
   CloudRain,
   Eye,
   Headphones,
+  ListTodo,
   Pause,
   Play,
   RotateCcw,
@@ -11,7 +13,9 @@ import {
   VolumeX,
   Waves,
   Wind,
+  X,
 } from 'lucide-react';
+import type { FocusedTaskRef } from './FilesView';
 import { EYE_REST_CHECKLIST } from '../data/challengeBlueprint';
 import {
   AMBIENT_SOUND_OPTIONS,
@@ -54,6 +58,10 @@ interface FocusTimer4515Props {
   startDate: string;
   currentLog: DailyLog;
   onLogFocusBlock: (addHours: number, addEyeRestSession: boolean) => Promise<void>;
+  focusedTask?: FocusedTaskRef | null;
+  availableTasks?: FocusedTaskRef[];
+  onSelectFocusedTask?: (task: FocusedTaskRef | null) => void;
+  onCompleteFocusedTask?: (task: FocusedTaskRef) => void;
 }
 
 export const FocusTimer4515: React.FC<FocusTimer4515Props> = ({
@@ -61,6 +69,10 @@ export const FocusTimer4515: React.FC<FocusTimer4515Props> = ({
   startDate,
   currentLog,
   onLogFocusBlock,
+  focusedTask = null,
+  availableTasks = [],
+  onSelectFocusedTask,
+  onCompleteFocusedTask,
 }) => {
   const selectedDateFull = formatArabicFullDate(addDaysToIso(startDate, selectedDay - 1));
   const [mode, setMode] = useState<TimerMode>('focus45');
@@ -336,12 +348,90 @@ export const FocusTimer4515: React.FC<FocusTimer4515Props> = ({
         ))}
       </div>
 
+      {/* Linked Smart Task Strip */}
+      {focusedTask ? (
+        <div className="rounded-2xl bg-white dark:bg-[#161E1B] border border-[#C3E3D6] dark:border-[#224A3C] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ListTodo className="w-4 h-4 text-[#0F6B52] dark:text-[#34D399] shrink-0" />
+            <div className="min-w-0">
+              <p className="text-[11px] text-[#6C7A72] dark:text-[#8CA095]">
+                التركيز الحالي · {focusedTask.cadence === 'daily' ? 'مهمة يومية' : 'مهمة أسبوعية'}
+              </p>
+              <p className="text-sm font-bold text-[#16201B] dark:text-[#EDF2EE] truncate">
+                {focusedTask.title}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onCompleteFocusedTask && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCompleteFocusedTask(focusedTask);
+                  setStatusBanner(`تم إنجاز المهمة «${focusedTask.title}» بنجاح!`);
+                }}
+                className="min-h-[38px] px-3 rounded-xl bg-[#0F6B52] text-white text-xs font-semibold hover:bg-[#0C5742] inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>تم الإنجاز</span>
+              </button>
+            )}
+            {onSelectFocusedTask && (
+              <button
+                type="button"
+                onClick={() => onSelectFocusedTask(null)}
+                aria-label="إلغاء ربط المهمة"
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#6C7A72] hover:bg-[#EEF1EC] dark:hover:bg-[#1E2925]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      ) : availableTasks.length > 0 && onSelectFocusedTask ? (
+        <div className="rounded-2xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] px-4 py-2.5 flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2 text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6] shrink-0">
+            <ListTodo className="w-4 h-4 text-[#0F6B52] dark:text-[#34D399]" />
+            <span>ربط الجلسة بمهمة</span>
+          </span>
+          <select
+            aria-label="اختر مهمة للتركيز عليها"
+            value=""
+            onChange={(e) => {
+              const found = availableTasks.find((t) => t.id === e.target.value);
+              if (found) onSelectFocusedTask(found);
+            }}
+            className="flex-1 max-w-[260px] min-h-[38px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-2.5 text-xs font-medium text-[#16201B] dark:text-[#EDF2EE]"
+          >
+            <option value="">اختر من لائحة المهام ({availableTasks.length})...</option>
+            {availableTasks.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.title} ({t.cadence === 'daily' ? 'يومية' : 'أسبوعية'})
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+
       {statusBanner && (
         <div
           role="status"
-          className="rounded-2xl bg-[#E6F3EE] dark:bg-[#153027] border border-[#C3E3D6] dark:border-[#224A3C] px-4 py-3 text-sm text-[#0F6B52] dark:text-[#6EE7B7] font-medium"
+          className="rounded-2xl bg-[#E6F3EE] dark:bg-[#153027] border border-[#C3E3D6] dark:border-[#224A3C] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-[#0F6B52] dark:text-[#6EE7B7] font-medium"
         >
-          {statusBanner}
+          <span>{statusBanner}</span>
+          {focusedTask && onCompleteFocusedTask && (
+            <button
+              type="button"
+              onClick={() => {
+                onCompleteFocusedTask(focusedTask);
+                setStatusBanner(`تم إنجاز المهمة «${focusedTask.title}» بنجاح!`);
+              }}
+              className="min-h-[36px] px-3 rounded-xl bg-[#0F6B52] text-white text-xs font-semibold hover:bg-[#0C5742] whitespace-nowrap shrink-0"
+            >
+              تحديد «{focusedTask.title}» كمنجزة
+            </button>
+          )}
         </div>
       )}
 

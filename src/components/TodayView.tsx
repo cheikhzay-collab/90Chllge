@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Award,
   BarChart3,
@@ -152,6 +153,8 @@ interface TodayViewProps {
   onOpenAnalytics: () => void;
   onOpenCertificate: () => void;
   onNavigateTab: (tab: TabId) => void;
+  overdueTasksCount?: number;
+  firstOverdueTaskTitle?: string | null;
 }
 
 export const TodayView: React.FC<TodayViewProps> = ({
@@ -182,6 +185,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onOpenAnalytics,
   onOpenCertificate,
   onNavigateTab,
+  overdueTasksCount = 0,
+  firstOverdueTaskTitle = null,
 }) => {
   const dayKey = `day_${selectedDay}`;
   const currentLog = useMemo(
@@ -876,6 +881,30 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </button>
         </div>
       </section>
+
+      {/* Quiet Single-Line Overdue Tasks Strip (only shown when overdue tasks exist) */}
+      {overdueTasksCount > 0 && (
+        <button
+          type="button"
+          onClick={() => onNavigateTab('files')}
+          className="w-full min-h-[46px] rounded-2xl bg-[#FFF7F7] dark:bg-[#231516] border border-[#F3C6C6] dark:border-[#52272A] px-4 py-2.5 flex items-center justify-between gap-3 text-right hover:bg-[#FEF0F0] dark:hover:bg-[#2A191A] transition-colors"
+        >
+          <span className="flex items-center gap-2 min-w-0 text-xs sm:text-sm font-semibold text-[#B42318] dark:text-[#FCA5A5]">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              {overdueTasksCount === 1
+                ? `مهمة متأخرة: ${firstOverdueTaskTitle ?? 'تحقق من مهامك'}`
+                : overdueTasksCount === 2
+                  ? 'لديك مهمتان متأخرتان في لائحة المهام'
+                  : `لديك ${overdueTasksCount} مهام متأخرة في لائحة المهام`}
+            </span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#B42318] dark:text-[#FCA5A5] whitespace-nowrap shrink-0">
+            <span>المهام</span>
+            <ArrowLeft className="w-3.5 h-3.5" />
+          </span>
+        </button>
+      )}
 
       {/* ============================================================ */}
       {/* CLEAN 3-TAB SEGMENTED CONTROL                                */}

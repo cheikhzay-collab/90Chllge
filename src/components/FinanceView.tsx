@@ -7,6 +7,7 @@ import {
   MicroFinanceEntry,
   SCHEMA_LIMITS,
 } from '../types/challenge';
+import { SavingsSheetView } from './SavingsSheetView';
 
 interface FinanceViewProps {
   bills: Bill[];
@@ -29,7 +30,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   onAddMicroEntry,
   onDeleteMicroEntry,
 }) => {
-  const [section, setSection] = useState<'bills' | 'micro'>('bills');
+  const [section, setSection] = useState<'savings' | 'bills' | 'micro'>('savings');
   const [monthFilter, setMonthFilter] = useState<'all' | 1 | 2 | 3>('all');
   const [confirmPaidId, setConfirmPaidId] = useState<string | null>(null);
 
@@ -76,57 +77,79 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </p>
       </div>
 
-      {/* 3-Column Financial KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-        <div className="rounded-2xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-4 space-y-1">
-          <span className="text-xs text-[#4E5D55] dark:text-[#9EB0A6]">الفواتير المسددة</span>
-          <p className="text-2xl font-bold font-mono tabular-nums text-[#0F6B52] dark:text-[#2EB88A]">
-            {kpis.paidBillsMad} <span className="text-xs font-sans font-normal">د.م</span>
+      {/* Compact Single-Card 3-Column Financial Summary Strip */}
+      <section className="rounded-2xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] grid grid-cols-3 divide-x divide-x-reverse divide-[#EEF1EC] dark:divide-[#23302B]">
+        <div className="p-3 sm:p-4 text-center space-y-0.5">
+          <span className="block text-[11px] sm:text-xs text-[#4E5D55] dark:text-[#9EB0A6]">
+            المسددة
+          </span>
+          <p className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-[#0F6B52] dark:text-[#2EB88A]">
+            {kpis.paidBillsMad}
+            <span className="text-[10px] sm:text-xs font-sans font-normal mr-1">د.م</span>
           </p>
         </div>
 
-        <div className="rounded-2xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-4 space-y-1">
-          <span className="text-xs text-[#4E5D55] dark:text-[#9EB0A6]">الفواتير المتبقية</span>
-          <p className="text-2xl font-bold font-mono tabular-nums text-[#B45309] dark:text-[#FBBF24]">
-            {kpis.remainingBillsMad} <span className="text-xs font-sans font-normal">د.م</span>
+        <div className="p-3 sm:p-4 text-center space-y-0.5">
+          <span className="block text-[11px] sm:text-xs text-[#4E5D55] dark:text-[#9EB0A6]">
+            المتبقية
+          </span>
+          <p className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-[#B45309] dark:text-[#FBBF24]">
+            {kpis.remainingBillsMad}
+            <span className="text-[10px] sm:text-xs font-sans font-normal mr-1">د.م</span>
           </p>
         </div>
 
-        <div className="rounded-2xl bg-white dark:bg-[#161E1B] border border-[#E4E7E2] dark:border-[#25312C] p-4 space-y-1">
-          <span className="text-xs text-[#4E5D55] dark:text-[#9EB0A6]">إجمالي المبالغ الموفّرة</span>
-          <p className="text-2xl font-bold font-mono tabular-nums text-[#0F6B52] dark:text-[#2EB88A]">
-            {kpis.totalSavedMad} <span className="text-xs font-sans font-normal">د.م</span>
+        <div className="p-3 sm:p-4 text-center space-y-0.5">
+          <span className="block text-[11px] sm:text-xs text-[#4E5D55] dark:text-[#9EB0A6]">
+            الموفّرة
+          </span>
+          <p className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-[#0F6B52] dark:text-[#2EB88A]">
+            {kpis.totalSavedMad}
+            <span className="text-[10px] sm:text-xs font-sans font-normal mr-1">د.م</span>
           </p>
         </div>
-      </div>
+      </section>
 
-      {/* Segmented Section Switcher */}
-      <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-[#EEF1EC] dark:bg-[#161E1B]">
+      {/* 3-Tab Segmented Section Switcher */}
+      <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[#EEF1EC] dark:bg-[#161E1B]">
+        <button
+          type="button"
+          onClick={() => setSection('savings')}
+          className={`min-h-[44px] px-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap truncate ${
+            section === 'savings'
+              ? 'bg-white dark:bg-[#24312C] text-[#0F6B52] dark:text-[#34D399] shadow-xs'
+              : 'text-[#4E5D55] dark:text-[#9EB0A6]'
+          }`}
+        >
+          ورقة الادخار
+        </button>
         <button
           type="button"
           onClick={() => setSection('bills')}
-          className={`min-h-[44px] rounded-xl text-sm font-semibold transition-colors ${
+          className={`min-h-[44px] px-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap truncate ${
             section === 'bills'
               ? 'bg-white dark:bg-[#24312C] text-[#16201B] dark:text-[#EDF2EE] shadow-xs'
               : 'text-[#4E5D55] dark:text-[#9EB0A6]'
           }`}
         >
-          الفواتير المتراكمة ({bills.length})
+          الفواتير ({bills.length})
         </button>
         <button
           type="button"
           onClick={() => setSection('micro')}
-          className={`min-h-[44px] rounded-xl text-sm font-semibold transition-colors ${
+          className={`min-h-[44px] px-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap truncate ${
             section === 'micro'
               ? 'bg-white dark:bg-[#24312C] text-[#16201B] dark:text-[#EDF2EE] shadow-xs'
               : 'text-[#4E5D55] dark:text-[#9EB0A6]'
           }`}
         >
-          المصاريف والوفورات ({microEntries.length})
+          الوفورات ({microEntries.length})
         </button>
       </div>
 
-      {section === 'bills' ? (
+      {section === 'savings' ? (
+        <SavingsSheetView />
+      ) : section === 'bills' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Add New Bill Form */}
           <form
@@ -342,7 +365,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 />
               </div>
 
-              <div className="space-y-1">
+              <div className="space-y-2">
                 <label className="block text-xs font-medium text-[#4E5D55] dark:text-[#9EB0A6]">
                   القيمة (د.م)
                 </label>
@@ -356,6 +379,23 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   placeholder="20"
                   className="w-full min-h-[44px] rounded-xl bg-[#F6F7F5] dark:bg-[#0E1412] border border-[#E4E7E2] dark:border-[#25312C] px-3.5 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0F6B52]"
                 />
+                {/* Quick-Tap Common Amounts */}
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[10, 20, 50, 100].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setMicroAmount(String(amt))}
+                      className={`min-h-[36px] rounded-xl border text-xs font-mono tabular-nums font-semibold transition-colors ${
+                        microAmount === String(amt)
+                          ? 'bg-[#E6F3EE] dark:bg-[#163228] border-[#0F6B52] dark:border-[#2EB88A] text-[#0F6B52] dark:text-[#6EE7B7]'
+                          : 'bg-[#F6F7F5] dark:bg-[#0E1412] border-[#E4E7E2] dark:border-[#25312C] text-[#4E5D55] dark:text-[#9EB0A6] hover:border-[#0F6B52]'
+                      }`}
+                    >
+                      {amt} د.م
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 

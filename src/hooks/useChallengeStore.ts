@@ -24,6 +24,8 @@ import {
   PhoneStorageInfo,
   saveSnapshotToPhoneDb,
 } from '../lib/localDb';
+import { loadSavingsSheet, saveSavingsSheet } from '../lib/savingsSheet';
+import { loadSmartTasksMeta, saveSmartTasksMeta } from '../lib/smartTasks';
 import {
   ExcusedDaysMap,
   ExcuseReasonKey,
@@ -1202,6 +1204,46 @@ export function useChallengeStore() {
     [uid, files, ensureCloudProfile]
   );
 
+  const updatePendingFileDetails = useCallback(
+    async (fileId: string, title: string, category: string, notes: string) => {
+      const target = files.find((f) => f.id === fileId);
+      if (!target) return;
+      const cleanTitle = sanitizeStr(title, SCHEMA_LIMITS.FILE_TITLE_MAX_LENGTH);
+      if (!cleanTitle) return;
+      const cleanCategory = sanitizeStr(
+        category || target.category || 'عام',
+        SCHEMA_LIMITS.FILE_CATEGORY_MAX_LENGTH
+      );
+      const cleanNotes = sanitizeStr(notes, SCHEMA_LIMITS.FILE_NOTES_MAX_LENGTH);
+
+      if (!uid) {
+        setFiles((prev) =>
+          prev.map((f) =>
+            f.id === fileId
+              ? { ...f, title: cleanTitle, category: cleanCategory, notes: cleanNotes }
+              : f
+          )
+        );
+        return;
+      }
+
+      if (target.status === 'completed') return;
+      await ensureCloudProfile(uid);
+      const path = `users/${uid}/pendingFiles/${fileId}`;
+      try {
+        await updateDoc(doc(db, `users/${uid}/pendingFiles`, fileId), {
+          title: cleanTitle,
+          category: cleanCategory,
+          notes: cleanNotes,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [uid, files, ensureCloudProfile]
+  );
+
   const deletePendingFile = useCallback(
     async (fileId: string) => {
       if (!uid) {
@@ -1524,6 +1566,8 @@ export function useChallengeStore() {
       bills,
       microEntries,
       excusedDays,
+      smartTasksMeta: loadSmartTasksMeta(),
+      savingsSheet: loadSavingsSheet(),
     });
   }, [profile, dailyLogs, habitOverrides, weeklyReviews, files, bills, microEntries, excusedDays]);
 
@@ -1535,6 +1579,13 @@ export function useChallengeStore() {
           ok: false,
           message: 'تعذر قراءة الملف — تأكد من أنه نسخة احتياطية صالحة بصيغة JSON من هذا التطبيق.',
         };
+      }
+
+      if (validated.smartTasksMeta) {
+        saveSmartTasksMeta(validated.smartTasksMeta);
+      }
+      if (validated.savingsSheet) {
+        saveSavingsSheet(validated.savingsSheet);
       }
 
       if (!uid) {
@@ -1555,7 +1606,7 @@ export function useChallengeStore() {
         }
         return {
           ok: true,
-          message: 'تمت استعادة قاعدة البيانات على هاتفك بنجاح.',
+          message: 'تمت استعادة قاعدة البيانات والمهام الذكية على هاتفك بنجاح.',
         };
       }
 
@@ -1705,6 +1756,7 @@ export function useChallengeStore() {
     restoreHabit,
     addPendingFile,
     updatePendingFileStatus,
+    updatePendingFileDetails,
     deletePendingFile,
     addBill,
     markBillPaid,
